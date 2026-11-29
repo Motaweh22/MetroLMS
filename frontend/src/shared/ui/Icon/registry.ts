@@ -87,6 +87,10 @@ import {
   Headphones,
   Cloud,
   PlayCircle,
+  Server,
+  Zap,
+  Radio,
+  Layers,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -186,6 +190,10 @@ export const ICON_REGISTRY = {
   headphones: Headphones,
   cloud: Cloud,
   playCircle: PlayCircle,
+  server: Server,
+  zap: Zap,
+  radio: Radio,
+  layers: Layers,
   clipboardList: ClipboardList,
   folder: Folder,
   folderPlus: FolderPlus,

@@ -806,3 +806,47 @@ class Bp07MediaManagementTests(TestCase):
             self.assertEqual(int(h_res["Content-Length"]), len(g_res.content))
             self.assertEqual(int(g_res["Content-Length"]), len(g_res.content))
 
+    def test_multi_server_streaming_modes_octet_1mb_xor_range_and_info_probe(self) -> None:
+        from apps.media.api.views.media import _OCTET_1MB_CHUNK_BYTES
+
+        lec_client = self._login(self.lecturer.phone_e164)
+        mp4_header = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2"
+        payload = mp4_header + (b"A" * (_OCTET_1MB_CHUNK_BYTES + 2048))
+        _, ref_id, ticket = self._create_streamable_video(lec_client, payload, name="multi-server.mp4")
+
+        # 1. ?mode=info probe returns JSON metadata with size & moov classification
+        info_res = lec_client.get(
+            f"/api/media/references/{ref_id}/stream?mode=info",
+            HTTP_X_METROLMS_STREAM="1",
+            SERVER_NAME="localhost",
+        )
+        self.assertEqual(info_res.status_code, 200)
+        info_json = info_res.json()
+        self.assertEqual(info_json["size"], len(payload))
+        self.assertIn(info_json["moov"], ("FASTSTART", "MOOV_AT_END"))
+
+        # 2. Browser <video> (`Sec-Fetch-Dest: video`) or `mode=octet_1mb` serves application/octet-stream capped at 1 MB
+        octet_res = lec_client.get(
+            f"/api/media/references/{ref_id}/stream?st={ticket}",
+            HTTP_RANGE="bytes=0-",
+            HTTP_SEC_FETCH_DEST="video",
+            SERVER_NAME="localhost",
+        )
+        self.assertEqual(octet_res.status_code, 206)
+        self.assertEqual(octet_res["Content-Type"], "application/octet-stream")
+        self.assertEqual(int(octet_res["Content-Length"]), _OCTET_1MB_CHUNK_BYTES)
+
+        # 3. `mode=xor_range` scrambles payload bytes with XOR-0x5A and disguises MIME type
+        xor_res = lec_client.get(
+            f"/api/media/references/{ref_id}/stream?mode=xor_range",
+            HTTP_RANGE="bytes=0-31",
+            HTTP_X_METROLMS_STREAM="1",
+            SERVER_NAME="localhost",
+        )
+        self.assertEqual(xor_res.status_code, 206)
+        self.assertEqual(xor_res["Content-Type"], "application/x-metrolms-stream")
+        scrambled = b"".join(xor_res.streaming_content)
+        self.assertEqual(len(scrambled), 32)
+        unscrambled = bytes(b ^ 0x5A for b in scrambled)
+        self.assertEqual(unscrambled, payload[:32])
+

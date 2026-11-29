@@ -11,6 +11,16 @@ import {
   requestProtectedStreamTicket,
   STREAM_REQUEST_TIMEOUT_MS,
 } from '@/core/storage/protectedMediaStream';
+import {
+  INITIAL_DOWNLOAD_PROGRESS,
+  startFullDownloadEngine,
+  startMseMp4BoxEngine,
+  startRollingChunkedEngine,
+  VIDEO_SERVERS,
+  type ActiveServerEngineHandle,
+  type VideoDownloadProgressState,
+  type VideoServerId,
+} from '@/core/storage/multiServerVideoEngines';
 import { useVideoProgressSync } from '../hooks/useVideoProgressSync';
 import type { LessonProgress } from '../types';
 import '@/features/learning-player/styles/learningPlayer.css';
@@ -152,7 +162,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [protectedBlobUrl, setProtectedBlobUrl] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState<number>(0);
   const [resumedFromSeconds, setResumedFromSeconds] = useState<number | null>(null);
+  const [activeServer, setActiveServer] = useState<VideoServerId>('server1');
+  const [downloadProgress, setDownloadProgress] = useState<VideoDownloadProgressState>(
+    INITIAL_DOWNLOAD_PROGRESS
+  );
 
+  const activeServerEngineRef = useRef<ActiveServerEngineHandle | null>(null);
+  const serverSwitchResumeRef = useRef<{ time: number; autoPlay: boolean } | null>(null);
   const activeVideoBlobRef = useRef<string | null>(null);
   const activeStreamUrlRef = useRef<string | null>(null);
   const isBlobUrlRef = useRef<boolean>(false);
@@ -349,6 +365,16 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       if (expectedGeneration !== sourceGenerationRef.current) return;
       if (isRecoveringRef.current || hasErrorRef.current || !src) return;
       if (reason === 'stall' && (isUserPausedRef.current || videoRef.current?.ended)) return;
+
+      // For custom multi-server engines (Servers 2..6), a stall/waiting event during seek or buffer
+      // must NOT trigger ticket-renewal or failPlayerWithCategory('exhausted'); instead, ask the
+      // active MSE engine to realign its byte-range fetch cursor to the current playhead!
+      if (activeServerEngineRef.current && reason === 'stall') {
+        clearWatchdog();
+        const targetSec = videoRef.current?.currentTime ?? currentTimeRef.current ?? 0;
+        activeServerEngineRef.current.onUserSeek?.(targetSec);
+        return;
+      }
 
       clearWatchdog();
 
@@ -729,11 +755,17 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     };
   }, [src, armWatchdog, pauseInitialCeilingBudget]);
 
-  // Acquire initial progressive Range streaming ticket when src/retryNonce changes (never downloads Blob preemptively)
+  // Acquire initial progressive Range streaming ticket or start selected multi-server engine
   useEffect(() => {
     let cancelled = false;
     sourceGenerationRef.current += 1;
     const generation = sourceGenerationRef.current;
+
+    if (activeServerEngineRef.current) {
+      activeServerEngineRef.current.cleanup();
+      activeServerEngineRef.current = null;
+    }
+    setDownloadProgress(INITIAL_DOWNLOAD_PROGRESS);
 
     cancelInFlightRecovery();
     clearWatchdog();
@@ -769,6 +801,86 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
     setHasError(false);
     setErrorCategory(null);
+
+    if (activeServer !== 'server1') {
+      setIsBuffering(true);
+      setProtectedBlobUrl(null);
+      updateRecoveryPhase('loading_metadata', 'جاري الاتصال بالسيرفر المختار...');
+
+      const callbacks = {
+        rawUrl: src,
+        getVideoElement: () => videoRef.current,
+        onAttachBlobUrl: (nextUrl: string, opts: { preserveTime: boolean; isFinal?: boolean }) => {
+          if (cancelled || generation !== sourceGenerationRef.current) return;
+          isBlobUrlRef.current = true;
+          usedStreamTicketRef.current = false;
+          activeStreamUrlRef.current = nextUrl;
+
+          if (serverSwitchResumeRef.current) {
+            pendingRecoveryResumeRef.current = serverSwitchResumeRef.current;
+            serverSwitchResumeRef.current = null;
+          } else if (opts.preserveTime) {
+            const cur = videoRef.current?.currentTime ?? currentTimeRef.current ?? initialPositionRef.current;
+            const shouldPlay = Boolean(!isUserPausedRef.current && (wantsPlayingRef.current || cur > 0));
+            if (cur > 0 || shouldPlay) {
+              pendingRecoveryResumeRef.current = { time: cur, autoPlay: shouldPlay };
+            }
+          }
+
+          hasLoadedMetadataRef.current = false;
+          setProtectedBlobUrl(nextUrl);
+          updateRecoveryPhase('loading_metadata', null);
+        },
+        onProgress: (progState: VideoDownloadProgressState) => {
+          if (cancelled || generation !== sourceGenerationRef.current) return;
+          setDownloadProgress(progState);
+        },
+        onError: () => {
+          if (cancelled || generation !== sourceGenerationRef.current) return;
+          setDownloadProgress(INITIAL_DOWNLOAD_PROGRESS);
+          failPlayerWithCategory('network');
+        },
+      };
+
+      if (activeServer === 'server2') {
+        activeServerEngineRef.current = startMseMp4BoxEngine('range', callbacks);
+      } else if (activeServer === 'server3') {
+        activeServerEngineRef.current = startMseMp4BoxEngine('stream', callbacks);
+      } else if (activeServer === 'server4') {
+        activeServerEngineRef.current = startRollingChunkedEngine(
+          { useXor: false, parallelWorkers: 1 },
+          callbacks
+        );
+      } else if (activeServer === 'server5') {
+        activeServerEngineRef.current = startRollingChunkedEngine(
+          { useXor: true, parallelWorkers: 2 },
+          callbacks
+        );
+      } else if (activeServer === 'server6') {
+        activeServerEngineRef.current = startFullDownloadEngine(callbacks);
+      }
+
+      if (serverSwitchResumeRef.current && serverSwitchResumeRef.current.time > 1.5) {
+        activeServerEngineRef.current?.onUserSeek?.(serverSwitchResumeRef.current.time);
+      }
+
+      return () => {
+        cancelled = true;
+        sourceGenerationRef.current += 1;
+        if (activeServerEngineRef.current) {
+          activeServerEngineRef.current.cleanup();
+          activeServerEngineRef.current = null;
+        }
+        cancelInFlightRecovery();
+        clearWatchdog();
+        resetInitialMetadataBudget();
+      };
+    }
+
+    if (serverSwitchResumeRef.current) {
+      pendingRecoveryResumeRef.current = serverSwitchResumeRef.current;
+      serverSwitchResumeRef.current = null;
+    }
 
     const isProtectedApiStream = isProtectedSource(src);
     if (!isProtectedApiStream) {
@@ -812,6 +924,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       cancelled = true;
       sourceGenerationRef.current += 1;
       controller.abort();
+      if (activeServerEngineRef.current) {
+        activeServerEngineRef.current.cleanup();
+        activeServerEngineRef.current = null;
+      }
       cancelInFlightRecovery();
       clearWatchdog();
       resetInitialMetadataBudget();
@@ -825,6 +941,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     };
   }, [
     src,
+    activeServer,
     retryNonce,
     isProtectedSource,
     cancelInFlightRecovery,
@@ -922,6 +1039,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     pendingUserSeekDuringRecoveryRef.current = null;
     programmaticSeekRef.current = null;
     blobFallbackAttemptedSrcRef.current = null;
+    serverSwitchResumeRef.current = null;
+    setActiveServer('server1');
+    setDownloadProgress(INITIAL_DOWNLOAD_PROGRESS);
     setResumedFromSeconds(null);
 
     const initialFurthest = Math.max(initialPosition, furthestWatched);
@@ -1015,6 +1135,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       currentTimeRef.current = safeTime;
       lastMediaProgressTimeRef.current = safeTime;
       setCurrentTime(safeTime);
+      if (safeTime > 1.5) {
+        activeServerEngineRef.current?.onUserSeek?.(safeTime);
+      }
 
       const shouldPlay =
         resumeAction.autoPlay && wantsPlayingRef.current && !isUserPausedRef.current;
@@ -1046,6 +1169,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       currentTimeRef.current = safeTime;
       lastMediaProgressTimeRef.current = safeTime;
       setCurrentTime(safeTime);
+      if (safeTime > 1.5) {
+        activeServerEngineRef.current?.onUserSeek?.(safeTime);
+      }
       if (action.autoPlay) {
         wantsPlayingRef.current = true;
         isUserPausedRef.current = false;
@@ -1142,7 +1268,60 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     });
   };
 
+  const handleSelectServer = useCallback(
+    (nextServer: VideoServerId) => {
+      const savedTime =
+        videoRef.current?.currentTime ?? currentTimeRef.current ?? initialPositionRef.current;
+      const shouldAutoPlay = Boolean(
+        isPlaying || wantsPlayingRef.current || nextServer !== 'server1'
+      );
+      serverSwitchResumeRef.current = {
+        time: savedTime,
+        autoPlay: shouldAutoPlay,
+      };
+      if (shouldAutoPlay) {
+        wantsPlayingRef.current = true;
+        isUserPausedRef.current = false;
+      }
+
+      // Immediately purge previous server's engine, SourceBuffers, and <video> HTTP socket/cache
+      if (activeServerEngineRef.current) {
+        activeServerEngineRef.current.cleanup();
+        activeServerEngineRef.current = null;
+      }
+      if (videoRef.current) {
+        internalReloadRef.current = true;
+        try {
+          videoRef.current.pause();
+          videoRef.current.removeAttribute('src');
+          if (typeof videoRef.current.load === 'function') {
+            videoRef.current.load();
+          }
+        } finally {
+          internalReloadRef.current = false;
+        }
+      }
+      if (activeVideoBlobRef.current) {
+        URL.revokeObjectURL(activeVideoBlobRef.current);
+        activeVideoBlobRef.current = null;
+      }
+
+      setActiveServer(nextServer);
+      setRetryNonce((prev) => prev + 1);
+      resetControlsTimeout();
+    },
+    [isPlaying, resetControlsTimeout]
+  );
+
   const handleEnded = () => {
+    if (
+      (activeServer === 'server4' || activeServer === 'server5') &&
+      downloadProgress.active &&
+      activeServerEngineRef.current?.onVideoWaitingOrEnded
+    ) {
+      activeServerEngineRef.current.onVideoWaitingOrEnded();
+      return;
+    }
     wantsPlayingRef.current = false;
     isUserPausedRef.current = false;
     isSeekingRef.current = false;
@@ -1198,6 +1377,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
     if (!isProgrammatic) {
       recordUserSeekDuringRecovery(effectiveTarget);
+      activeServerEngineRef.current?.onUserSeek?.(effectiveTarget);
     }
 
     isSeekingRef.current = true;
@@ -1370,6 +1550,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       assignProgrammaticCurrentTime(videoRef.current, clampedSeconds);
       currentTimeRef.current = clampedSeconds;
       setCurrentTime(clampedSeconds);
+      activeServerEngineRef.current?.onUserSeek?.(clampedSeconds);
       resetControlsTimeout();
     },
     [
@@ -1457,6 +1638,68 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       aria-label={`مشغل الفيديو: ${title}`}
       role="region"
     >
+      {/* Multi-Server Switcher Bar (Always accessible when src is provided) */}
+      {Boolean(src) && (
+        <div
+          className={`video-servers-top-bar ${
+            !showControls && isPlaying && !isBuffering && !downloadProgress.active && !hasError
+              ? 'hidden'
+              : ''
+          }`}
+          data-testid="video-servers-bar"
+        >
+          <div className="video-servers-row" role="tablist" aria-label="سيرفرات تشغيل الفيديو">
+            <span className="video-servers-label">
+              <Icon name="server" size="sm" />
+              <span>سيرفر التشغيل:</span>
+            </span>
+            {VIDEO_SERVERS.map((srv) => {
+              const isSelected = activeServer === srv.id;
+              return (
+                <button
+                  key={srv.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  data-testid={`video-server-btn-${srv.id}`}
+                  className={`video-server-pill ${
+                    srv.isFullDownloadWait ? 'video-server-pill--danger' : ''
+                  } ${isSelected ? 'active' : ''}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleSelectServer(srv.id);
+                  }}
+                  title={`${srv.label} — ${srv.shortDesc}`}
+                >
+                  <Icon name={srv.icon} size="sm" />
+                  <span>{srv.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Slim Background Streaming Progress Strip (Servers 2, 3, 4, 5) */}
+          {downloadProgress.active && !downloadProgress.isWaitingForFullDownload && (
+            <div className="video-stream-progress-strip" data-testid="video-stream-progress-strip">
+              <span style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
+                {downloadProgress.statusText}
+              </span>
+              <div className="video-stream-progress-track">
+                <div
+                  className="video-stream-progress-fill"
+                  style={{ width: `${Math.min(100, Math.max(2, downloadProgress.percent))}%` }}
+                />
+              </div>
+              {downloadProgress.speedMbps > 0 && (
+                <span style={{ direction: 'ltr', fontFamily: 'monospace', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                  {downloadProgress.speedMbps.toFixed(1)} MB/s
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Fallback state when media asset is missing or unrecoverable */}
       {!src || hasError ? (
         <div className="video-error-state" role="alert" data-error-category={errorCategory || 'missing_src'}>
@@ -1536,6 +1779,12 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               }
             }}
             onWaiting={() => {
+              if (
+                (activeServer === 'server4' || activeServer === 'server5') &&
+                activeServerEngineRef.current?.onVideoWaitingOrEnded
+              ) {
+                activeServerEngineRef.current.onVideoWaitingOrEnded();
+              }
               if (videoRef.current?.ended || isUserPausedRef.current || isRecoveringRef.current) return;
               setIsBuffering(true);
               updateRecoveryPhase('buffering', null);
@@ -1689,8 +1938,62 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             onClick={togglePlay}
           />
 
+          {/* Red Server 6 Full-Download Progress Bar Overlay */}
+          {downloadProgress.active && downloadProgress.isWaitingForFullDownload && (
+            <div
+              className="video-full-download-overlay"
+              data-testid="video-full-download-progress"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="video-full-download-card">
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.5rem',
+                    color: '#FCA5A5',
+                    fontWeight: 700,
+                    fontSize: '1rem',
+                  }}
+                >
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
+                    <Icon name="download" size="lg" />
+                    <span>سيرفر 6 — {downloadProgress.percent}%</span>
+                  </div>
+                  {downloadProgress.speedMbps > 0 && (
+                    <span
+                      style={{
+                        direction: 'ltr',
+                        fontFamily: 'monospace',
+                        fontSize: '0.88rem',
+                        color: '#F8FAFC',
+                      }}
+                    >
+                      {downloadProgress.speedMbps.toFixed(1)} MB/s
+                    </span>
+                  )}
+                </div>
+                <div
+                  className="video-full-download-track"
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={downloadProgress.percent}
+                  aria-label="نسبة تحميل الفيديو"
+                >
+                  <div
+                    className="video-full-download-fill"
+                    style={{ width: `${Math.min(100, Math.max(2, downloadProgress.percent))}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Buffering Spinner & Recovery Status Indicator */}
-          {isBuffering && (
+          {isBuffering && !downloadProgress.isWaitingForFullDownload && (
             <div
               className="video-buffering-overlay"
               aria-label={recoveryStatusMessage || 'جاري التحميل...'}
@@ -1725,7 +2028,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               data-testid="video-auto-resume-badge"
               style={{
                 position: 'absolute',
-                top: '1rem',
+                top: '3.6rem',
                 right: '1rem',
                 zIndex: 49,
                 backgroundColor: 'rgba(15, 23, 42, 0.92)',
@@ -1779,7 +2082,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               data-testid="seeking-clamped-badge"
               style={{
                 position: 'absolute',
-                top: '1rem',
+                top: '3.6rem',
                 right: '1rem',
                 zIndex: 50,
                 backgroundColor: 'rgba(220, 38, 38, 0.95)',

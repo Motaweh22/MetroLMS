@@ -128,7 +128,7 @@ export const DocumentViewer: React.FC<DocumentViewerProps> = ({
           ) {
             throw new Error('نوع الملف المستلم غير مسموح به للعرض المباشر.');
           }
-          blob = rawBlob;
+          blob = new Blob([rawBlob], { type: 'application/pdf' });
         }
 
         if (isCancelled) return;
@@ -141,14 +141,9 @@ export const DocumentViewer: React.FC<DocumentViewerProps> = ({
       } catch (err) {
         if (isCancelled) return;
         console.warn('DocumentViewer blob loading failed:', err);
-        if (isSafePreviewFrameUrl(docUrl)) {
-          setDocumentBlobUrl(docUrl);
-          setIsLoading(false);
-        } else {
-          setDocumentBlobUrl(null);
-          setHasError(true);
-          setIsLoading(false);
-        }
+        setDocumentBlobUrl(null);
+        setHasError(true);
+        setIsLoading(false);
       }
     };
 
@@ -256,7 +251,6 @@ export const DocumentViewer: React.FC<DocumentViewerProps> = ({
           }
           title={item.title}
           className="document-frame"
-          sandbox="allow-same-origin"
           onError={() => setHasError(true)}
         />
       )}

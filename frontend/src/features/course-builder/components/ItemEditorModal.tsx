@@ -229,7 +229,14 @@ export const ItemEditorModal: React.FC<ItemEditorModalProps> = ({
   // File metadata states (for uploaded files)
   const [fileName, setFileName] = useState(item?.originalFileName || '');
   const [fileSize, setFileSize] = useState<number | undefined>(item?.fileSizeBytes);
-  const [fileUrl, setFileUrl] = useState(item?.url || '');
+  const [fileUrl, setFileUrl] = useState(
+    item?.url ||
+      (item?.mediaReferenceId && /^\d+$/.test(String(item.mediaReferenceId))
+        ? `/api/media/references/${item.mediaReferenceId}/stream`
+        : item?.mediaId && /^\d+$/.test(String(item.mediaId))
+          ? `/api/media/assets/${item.mediaId}/stream`
+          : '')
+  );
   const [mediaId, setMediaId] = useState<string | undefined>(item?.mediaId);
   const [fileError, setFileError] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
@@ -240,6 +247,8 @@ export const ItemEditorModal: React.FC<ItemEditorModalProps> = ({
     isLoading: isPreviewLoading,
     error: previewLoadError,
     fallbackToBlob: fallbackPreviewToBlob,
+    markPreviewReady,
+    handlePreviewSeek,
   } = useAuthenticatedMediaPreview(
     type !== 'video' || videoSourceType === 'upload' ? fileUrl || undefined : undefined,
     type
@@ -1080,6 +1089,12 @@ export const ItemEditorModal: React.FC<ItemEditorModalProps> = ({
                                   src={effectivePreviewUrl}
                                   controls
                                   preload="metadata"
+                                  onLoadedMetadata={() => {
+                                    markPreviewReady();
+                                  }}
+                                  onSeeking={(e) => {
+                                    handlePreviewSeek(e.currentTarget.currentTime);
+                                  }}
                                   onError={() => {
                                     fallbackPreviewToBlob();
                                   }}
@@ -1118,7 +1133,6 @@ export const ItemEditorModal: React.FC<ItemEditorModalProps> = ({
                               src={sanitizeSafeUrl(effectivePreviewUrl, 'about:blank')}
                               title="معاينة المستند الرقمي"
                               className="w-full h-full border-0"
-                              sandbox="allow-same-origin"
                               data-testid="pdf-preview-frame"
                             />
                           )}

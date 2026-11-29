@@ -49,6 +49,8 @@ export const GroupMaterialViewerModal: React.FC<GroupMaterialViewerModalProps> =
     isLoading: isPreviewLoading,
     error: previewError,
     fallbackToBlob,
+    markPreviewReady,
+    handlePreviewSeek,
   } = useAuthenticatedMediaPreview(
     isOpen && file && !blobPreviewUrl ? file.url : undefined,
     file?.fileType || 'other'
@@ -106,7 +108,6 @@ export const GroupMaterialViewerModal: React.FC<GroupMaterialViewerModalProps> =
                   src={`${sanitizeSafeUrl(previewUrl, 'about:blank')}#toolbar=0`}
                   title={file.title}
                   className="w-full h-full rounded-lg border border-border shadow-inner"
-                  sandbox="allow-same-origin"
                   data-testid="pdf-preview-frame"
                 />
               ) : (
@@ -135,6 +136,12 @@ export const GroupMaterialViewerModal: React.FC<GroupMaterialViewerModalProps> =
                   controls
                   preload="metadata"
                   src={previewUrl || undefined}
+                  onLoadedMetadata={() => {
+                    markPreviewReady();
+                  }}
+                  onSeeking={(e) => {
+                    handlePreviewSeek(e.currentTarget.currentTime);
+                  }}
                   onError={() => {
                     fallbackToBlob();
                   }}

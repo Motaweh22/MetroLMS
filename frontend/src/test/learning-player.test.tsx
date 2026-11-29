@@ -58,6 +58,87 @@ describe('Increment 6: Learning Player & Progress Tracking Verification', () => 
       expect(screen.getByLabelText('ملء الشاشة')).toBeInTheDocument();
     });
 
+    it('renders the 6 video streaming servers bar with platform icons and red full-download progress bar on server 6', async () => {
+      const onComplete = vi.fn();
+      const origCreateObjectUrl = URL.createObjectURL;
+      const origRevokeObjectUrl = URL.revokeObjectURL;
+      URL.createObjectURL = vi.fn(() => 'blob:http://localhost/server6-full');
+      URL.revokeObjectURL = vi.fn();
+
+      let resolveChunk!: (value: ReadableStreamReadResult<Uint8Array>) => void;
+      const origFetch = global.fetch;
+      global.fetch = vi.fn(async () => {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'Content-Length': String(10 * 1024 * 1024) }),
+          body: {
+            getReader: () => ({
+              read: vi
+                .fn()
+                .mockImplementationOnce(async () => ({
+                  done: false,
+                  value: new Uint8Array(5 * 1024 * 1024),
+                }))
+                .mockImplementationOnce(
+                  () =>
+                    new Promise<ReadableStreamReadResult<Uint8Array>>((res) => {
+                      resolveChunk = res;
+                    })
+                ),
+            }),
+          },
+        } as unknown as Response;
+      }) as typeof fetch;
+
+      try {
+        render(
+          <VideoPlayer
+            title="محاضرة السلامة"
+            src="/api/media/references/101/stream"
+            onComplete={onComplete}
+          />
+        );
+
+        const serversBar = screen.getByTestId('video-servers-bar');
+        expect(serversBar).toBeInTheDocument();
+        expect(screen.getByTestId('video-server-btn-server1')).toHaveTextContent('سيرفر 1');
+        expect(screen.getByTestId('video-server-btn-server2')).toHaveTextContent('سيرفر 2');
+        expect(screen.getByTestId('video-server-btn-server3')).toHaveTextContent('سيرفر 3');
+        expect(screen.getByTestId('video-server-btn-server4')).toHaveTextContent('سيرفر 4');
+        expect(screen.getByTestId('video-server-btn-server5')).toHaveTextContent('سيرفر 5');
+
+        const redServerBtn = screen.getByTestId('video-server-btn-server6');
+        expect(redServerBtn).toHaveTextContent('سيرفر 6 (ينتظر بعض الوقت)');
+        expect(redServerBtn.className).toContain('video-server-pill--danger');
+
+        // Click Server 6 (Red Full Download) and verify live progress bar appears at 50%
+        fireEvent.click(redServerBtn);
+
+        await waitFor(() => {
+          const progressOverlay = screen.getByTestId('video-full-download-progress');
+          expect(progressOverlay).toBeInTheDocument();
+          expect(progressOverlay).toHaveTextContent('سيرفر 6 — 50%');
+        });
+
+        // Finish download and verify overlay closes and blob URL attaches to <video>
+        await act(async () => {
+          resolveChunk({ done: true, value: undefined });
+        });
+
+        await waitFor(() => {
+          expect(screen.queryByTestId('video-full-download-progress')).toBeNull();
+          expect(document.querySelector('video')?.getAttribute('src')).toBe(
+            'blob:http://localhost/server6-full'
+          );
+        });
+      } finally {
+        global.fetch = origFetch;
+        URL.createObjectURL = origCreateObjectUrl;
+        URL.revokeObjectURL = origRevokeObjectUrl;
+      }
+    });
+
     it('toggles play and pause state on button click', async () => {
       const onComplete = vi.fn();
       let isPaused = true;

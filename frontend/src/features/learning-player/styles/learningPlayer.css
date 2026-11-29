@@ -83,6 +83,165 @@
   border-radius: 0;
 }
 
+/* -------------------------------------------------------------
+   Multi-Server Switcher Bar & Download Progress Overlay
+------------------------------------------------------------- */
+.video-servers-top-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 28;
+  background: linear-gradient(to bottom, rgba(7, 11, 20, 0.94) 0%, rgba(7, 11, 20, 0.72) 75%, transparent 100%);
+  padding: 0.6rem 0.85rem 0.9rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  transition: opacity 0.25s ease;
+}
+
+.video-servers-top-bar.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.video-servers-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.video-servers-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #94A3B8;
+  margin-left: 0.25rem;
+  white-space: nowrap;
+}
+
+.video-server-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.65rem;
+  border-radius: 8px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #E2E8F0;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+  backdrop-filter: blur(6px);
+}
+
+.video-server-pill:hover {
+  background: rgba(30, 41, 59, 0.95);
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #FFFFFF;
+}
+
+.video-server-pill.active {
+  background: linear-gradient(135deg, #0284C7 0%, #0369A1 100%);
+  border-color: #38BDF8;
+  color: #FFFFFF;
+  box-shadow: 0 2px 10px rgba(2, 132, 199, 0.45);
+}
+
+.video-server-pill--danger {
+  background: rgba(127, 29, 29, 0.45);
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #FCA5A5;
+}
+
+.video-server-pill--danger:hover {
+  background: rgba(185, 28, 28, 0.75);
+  border-color: #F87171;
+  color: #FFFFFF;
+}
+
+.video-server-pill--danger.active {
+  background: linear-gradient(135deg, #DC2626 0%, #B91C1C 100%);
+  border-color: #FCA5A5;
+  color: #FFFFFF;
+  box-shadow: 0 2px 12px rgba(220, 38, 38, 0.55);
+}
+
+.video-stream-progress-strip {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  border-radius: 6px;
+  padding: 0.2rem 0.6rem;
+  font-size: 0.72rem;
+  color: #BAE6FD;
+}
+
+.video-stream-progress-track {
+  flex: 1;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.video-stream-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #0284C7 0%, #38BDF8 100%);
+  border-radius: 999px;
+  transition: width 0.15s ease;
+}
+
+/* Red Server 6 Full-Download Waiting Overlay Card */
+.video-full-download-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 22;
+  background: rgba(7, 11, 20, 0.86);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+}
+
+.video-full-download-card {
+  width: 100%;
+  max-width: 440px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid rgba(239, 68, 68, 0.5);
+  border-radius: 14px;
+  padding: 1.25rem 1.4rem;
+  box-shadow: 0 15px 35px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  text-align: center;
+}
+
+.video-full-download-track {
+  width: 100%;
+  height: 12px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+
+.video-full-download-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #DC2626 0%, #F97316 60%, #22C55E 100%);
+  border-radius: 999px;
+  transition: width 0.15s ease;
+}
+
 /* Big Central Play Button Overlay */
 .video-big-play-btn {
   position: absolute;

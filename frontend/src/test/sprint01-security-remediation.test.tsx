@@ -176,7 +176,7 @@ describe('Sprint 1 Security Remediation — URL Sanitization & Iframe Isolation 
       expect(sandbox).not.toContain('allow-same-origin');
     });
 
-    it('applies sandbox="allow-same-origin" on GroupMaterialViewerModal PDF frame and blocks external untrusted PDF URLs', () => {
+    it('blocks external untrusted PDF URLs in GroupMaterialViewerModal PDF frame', () => {
       const evilFile: GroupMaterialFile = {
         id: 'm1',
         groupId: '1',
@@ -199,7 +199,7 @@ describe('Sprint 1 Security Remediation — URL Sanitization & Iframe Isolation 
       expect(screen.getByText(/تم حظر رابط المعاينة غير الموثوق/)).toBeInTheDocument();
     });
 
-    describe('DocumentViewer fetch credentials and sandbox', () => {
+    describe('DocumentViewer fetch credentials and PDF blob isolation', () => {
       const origUA = navigator.userAgent;
 
       beforeEach(() => {
@@ -217,7 +217,7 @@ describe('Sprint 1 Security Remediation — URL Sanitization & Iframe Isolation 
         vi.restoreAllMocks();
       });
 
-      it('passes credentials: same-origin, rejects text/html responses, and sandboxes legitimate PDF iframe', async () => {
+      it('passes credentials: same-origin, renders verified application/pdf blob without plugin-blocking sandbox, and blocks text/html responses', async () => {
         const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
           if (String(url).includes('format=json')) {
             return Promise.resolve(new Response('not json', { status: 404 }));
@@ -230,7 +230,7 @@ describe('Sprint 1 Security Remediation — URL Sanitization & Iframe Isolation 
           );
         });
 
-        render(
+        const { unmount } = render(
           <DocumentViewer
             item={{
               id: 'doc-1',
@@ -251,13 +251,47 @@ describe('Sprint 1 Security Remediation — URL Sanitization & Iframe Isolation 
         await waitFor(() => {
           const frame = document.querySelector('iframe.document-frame');
           expect(frame).toBeInTheDocument();
-          expect(frame?.getAttribute('sandbox')).toBe('allow-same-origin');
+          expect(frame?.getAttribute('sandbox')).toBeNull();
         });
 
         expect(fetchMock).toHaveBeenCalledWith(
           expect.stringContaining('/api/media/references/1/stream'),
           expect.objectContaining({ credentials: 'same-origin' })
         );
+
+        unmount();
+
+        fetchMock.mockImplementation(() =>
+          Promise.resolve(
+            new Response('<script>alert(1)</script>', {
+              status: 200,
+              headers: { 'content-type': 'text/html' },
+            })
+          )
+        );
+
+        render(
+          <DocumentViewer
+            item={{
+              id: 'doc-evil',
+              title: 'ملف خبيث',
+              type: 'pdf',
+              url: '/api/media/references/2/stream',
+              chapterId: 'ch-1',
+              chapterTitle: 'وحدة 1',
+              globalIndex: 0,
+              isCompleted: false,
+              isLocked: false,
+              isActive: true,
+            }}
+            onComplete={vi.fn()}
+          />
+        );
+
+        await waitFor(() => {
+          expect(screen.getByText('المستند غير متوفر حالياً')).toBeInTheDocument();
+          expect(document.querySelector('iframe.document-frame')).not.toBeInTheDocument();
+        });
       });
     });
   });

@@ -105,7 +105,15 @@ export const ReviewContentPreview: React.FC<ReviewContentPreviewProps> = ({
     }
   }
 
-  const rawActiveItemUrl = activeItem ? (activeItem.url || activeItem.externalUrl || undefined) : undefined;
+  const rawActiveItemUrl = activeItem
+    ? activeItem.url ||
+      activeItem.externalUrl ||
+      (activeItem.mediaReferenceId && /^\d+$/.test(String(activeItem.mediaReferenceId))
+        ? `/api/media/references/${activeItem.mediaReferenceId}/stream`
+        : activeItem.mediaId && /^\d+$/.test(String(activeItem.mediaId))
+          ? `/api/media/assets/${activeItem.mediaId}/stream`
+          : undefined)
+    : undefined;
   const isExternalEmbedUrl = Boolean(
     getSafeYouTubeEmbedUrl(rawActiveItemUrl) ||
       getSafeGoogleDrivePreviewUrl(rawActiveItemUrl) ||
@@ -115,6 +123,8 @@ export const ReviewContentPreview: React.FC<ReviewContentPreviewProps> = ({
     previewUrl: resolvedActiveMediaUrl,
     error: activeMediaPreviewError,
     fallbackToBlob: fallbackActiveMediaToBlob,
+    markPreviewReady: markActiveMediaReady,
+    handlePreviewSeek: handleActiveMediaSeek,
   } = useAuthenticatedMediaPreview(
     !isExternalEmbedUrl ? rawActiveItemUrl : undefined,
     activeItem?.type || 'video'
@@ -794,7 +804,7 @@ export const ReviewContentPreview: React.FC<ReviewContentPreviewProps> = ({
               <div className="space-y-4" data-testid="real-lesson-preview">
                 {/* 1. Video Lesson Preview */}
                 {activeItem.type === 'video' && (() => {
-                  const candidateVideoUrl = activeItem.url || activeItem.externalUrl || '';
+                  const candidateVideoUrl = rawActiveItemUrl || '';
                   const safeYtUrl = getSafeYouTubeEmbedUrl(candidateVideoUrl);
                   const safeDriveVideoUrl = getSafeGoogleDrivePreviewUrl(candidateVideoUrl);
                   return (
@@ -829,6 +839,12 @@ export const ReviewContentPreview: React.FC<ReviewContentPreviewProps> = ({
                           preload="metadata"
                           controlsList="nodownload"
                           src={resolvedActiveMediaUrl}
+                          onLoadedMetadata={() => {
+                            markActiveMediaReady();
+                          }}
+                          onSeeking={(e) => {
+                            handleActiveMediaSeek(e.currentTarget.currentTime);
+                          }}
                           onError={() => {
                             if (!fallbackActiveMediaToBlob()) {
                               setVideoError(true);
@@ -896,7 +912,6 @@ export const ReviewContentPreview: React.FC<ReviewContentPreviewProps> = ({
                               src={resolvedActiveMediaUrl}
                               title={activeItem.title}
                               className="w-full h-[600px] rounded-xl border border-border bg-surface"
-                              sandbox="allow-same-origin"
                               data-testid="preview-pdf-frame"
                               onError={() => setDocumentError(true)}
                             />
