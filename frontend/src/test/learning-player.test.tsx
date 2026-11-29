@@ -58,7 +58,7 @@ describe('Increment 6: Learning Player & Progress Tracking Verification', () => 
       expect(screen.getByLabelText('ملء الشاشة')).toBeInTheDocument();
     });
 
-    it('renders the 6 video streaming servers bar with platform icons and red full-download progress bar on server 6', async () => {
+    it('renders the 5 active video streaming servers bar (with legacy server1 disabled from UI) and red full-download progress bar on server 5', async () => {
       const onComplete = vi.fn();
       const origCreateObjectUrl = URL.createObjectURL;
       const origRevokeObjectUrl = URL.revokeObjectURL;
@@ -102,23 +102,23 @@ describe('Increment 6: Learning Player & Progress Tracking Verification', () => 
 
         const serversBar = screen.getByTestId('video-servers-bar');
         expect(serversBar).toBeInTheDocument();
-        expect(screen.getByTestId('video-server-btn-server1')).toHaveTextContent('سيرفر 1');
-        expect(screen.getByTestId('video-server-btn-server2')).toHaveTextContent('سيرفر 2');
-        expect(screen.getByTestId('video-server-btn-server3')).toHaveTextContent('سيرفر 3');
-        expect(screen.getByTestId('video-server-btn-server4')).toHaveTextContent('سيرفر 4');
-        expect(screen.getByTestId('video-server-btn-server5')).toHaveTextContent('سيرفر 5');
+        expect(screen.queryByTestId('video-server-btn-server1')).toBeNull();
+        expect(screen.getByTestId('video-server-btn-server2')).toHaveTextContent('سيرفر 1');
+        expect(screen.getByTestId('video-server-btn-server3')).toHaveTextContent('سيرفر 2');
+        expect(screen.getByTestId('video-server-btn-server4')).toHaveTextContent('سيرفر 3');
+        expect(screen.getByTestId('video-server-btn-server5')).toHaveTextContent('سيرفر 4');
 
         const redServerBtn = screen.getByTestId('video-server-btn-server6');
-        expect(redServerBtn).toHaveTextContent('سيرفر 6 (ينتظر بعض الوقت)');
+        expect(redServerBtn).toHaveTextContent('سيرفر 5 (ينتظر بعض الوقت)');
         expect(redServerBtn.className).toContain('video-server-pill--danger');
 
-        // Click Server 6 (Red Full Download) and verify live progress bar appears at 50%
+        // Click Server 5 (Red Full Download) and verify live progress bar appears at 50%
         fireEvent.click(redServerBtn);
 
         await waitFor(() => {
           const progressOverlay = screen.getByTestId('video-full-download-progress');
           expect(progressOverlay).toBeInTheDocument();
-          expect(progressOverlay).toHaveTextContent('سيرفر 6 — 50%');
+          expect(progressOverlay).toHaveTextContent('سيرفر 5 — 50%');
         });
 
         // Finish download and verify overlay closes and blob URL attaches to <video>

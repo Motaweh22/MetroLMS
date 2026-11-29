@@ -24,11 +24,16 @@ export interface AuthenticatedMediaPreviewResult {
 }
 
 const AUTO_SERVER_SEQUENCE: readonly VideoServerId[] = [
-  'server1',
+  // 'server1', // Disabled from active auto-cascade (kept in code below)
   'server2',
   'server3',
   'server4',
   'server5',
+  'server6',
+] as const;
+
+const LEGACY_NON_MSE_SEQUENCE: readonly VideoServerId[] = [
+  'server1',
   'server6',
 ] as const;
 
@@ -37,7 +42,7 @@ const AUTO_SERVER_SEQUENCE: readonly VideoServerId[] = [
  * and PDF `<iframe>` previews.
  *
  * For `video` previews in Content Review / Editing modals (where manual server buttons are omitted to avoid UI clutter),
- * automatically cascades across the 6 streaming servers (`server1 -> server2 -> server3 -> server4 -> server5 -> server6`)
+ * automatically cascades across the 5 active streaming servers (`server2 -> server3 -> server4 -> server5 -> server6`)
  * ONLY on an actual initial connection/load error before metadata loads (`!previewReadyRef.current`), with no artificial
  * timeout timers and no automatic server switching while watching or seeking.
  */
@@ -77,9 +82,11 @@ export function useAuthenticatedMediaPreview(
       (contentType === 'video' || contentType === 'audio' || contentType === 'pdf')
   );
 
+  const activeSequence =
+    hasMseSupport && contentType === 'video' ? AUTO_SERVER_SEQUENCE : LEGACY_NON_MSE_SEQUENCE;
   const currentServerIndex = serverState.key === streamKey ? serverState.index : 0;
   const activeServer: VideoServerId =
-    AUTO_SERVER_SEQUENCE[Math.min(currentServerIndex, AUTO_SERVER_SEQUENCE.length - 1)];
+    activeSequence[Math.min(currentServerIndex, activeSequence.length - 1)];
 
   const advanceToNextServer = useCallback((): boolean => {
     // Never auto-switch servers once video metadata has loaded and the user is previewing/watching
@@ -90,10 +97,9 @@ export function useAuthenticatedMediaPreview(
     const curIdx =
       serverIndexRef.current.key === streamKey ? serverIndexRef.current.index : 0;
 
-    // When MediaSource is unavailable (e.g. jsdom tests or legacy iOS), jump directly from server1 (0) to server6 (5)
     if (!hasMseSupport || contentType !== 'video') {
       if (usedStreamTicketRef.current && curIdx === 0) {
-        const lastIdx = AUTO_SERVER_SEQUENCE.length - 1;
+        const lastIdx = LEGACY_NON_MSE_SEQUENCE.length - 1;
         serverIndexRef.current = { key: streamKey, index: lastIdx };
         setServerState({ key: streamKey, index: lastIdx });
         return true;
