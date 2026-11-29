@@ -825,7 +825,8 @@ class Bp07MediaManagementTests(TestCase):
         self.assertEqual(info_json["size"], len(payload))
         self.assertIn(info_json["moov"], ("FASTSTART", "MOOV_AT_END"))
 
-        # 2. Browser <video> (`Sec-Fetch-Dest: video`) or `mode=octet_1mb` serves application/octet-stream capped at 1 MB
+        # 2. Browser <video> (`Sec-Fetch-Dest: video` or plain-HTTP LAN `st=<ticket>` with User-Agent)
+        # or `mode=octet_1mb` serves application/octet-stream capped at 1 MB
         octet_res = lec_client.get(
             f"/api/media/references/{ref_id}/stream?st={ticket}",
             HTTP_RANGE="bytes=0-",
@@ -835,6 +836,16 @@ class Bp07MediaManagementTests(TestCase):
         self.assertEqual(octet_res.status_code, 206)
         self.assertEqual(octet_res["Content-Type"], "application/octet-stream")
         self.assertEqual(int(octet_res["Content-Length"]), _OCTET_1MB_CHUNK_BYTES)
+
+        lan_http_video_res = lec_client.get(
+            f"/api/media/references/{ref_id}/stream?st={ticket}",
+            HTTP_RANGE="bytes=0-",
+            HTTP_USER_AGENT="Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0.0.0",
+            SERVER_NAME="localhost",
+        )
+        self.assertEqual(lan_http_video_res.status_code, 206)
+        self.assertEqual(lan_http_video_res["Content-Type"], "application/octet-stream")
+        self.assertEqual(int(lan_http_video_res["Content-Length"]), _OCTET_1MB_CHUNK_BYTES)
 
         # 3. `mode=xor_range` scrambles payload bytes with XOR-0x5A and disguises MIME type
         xor_res = lec_client.get(

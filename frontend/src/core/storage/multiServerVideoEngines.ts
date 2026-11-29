@@ -14,50 +14,42 @@ export interface VideoServerConfig {
   shortDesc: string;
   icon: SemanticIconName;
   isFullDownloadWait?: boolean;
-  disabled?: boolean;
 }
-
-/**
- * Legacy Server 1 (Direct `<video>` stream) kept in code but disabled from UI & auto-cascade.
- */
-export const DISABLED_LEGACY_VIDEO_SERVERS: readonly VideoServerConfig[] = [
-  {
-    id: 'server1',
-    label: 'سيرفر مباشر (معطل)',
-    shortDesc: 'بث مباشر سريع',
-    icon: 'zap',
-    disabled: true,
-  },
-] as const;
 
 export const VIDEO_SERVERS: readonly VideoServerConfig[] = [
   {
-    id: 'server2',
+    id: 'server1',
     label: 'سيرفر 1',
+    shortDesc: 'بث مباشر سريع',
+    icon: 'zap',
+  },
+  {
+    id: 'server2',
+    label: 'سيرفر 2',
     shortDesc: 'بث ذكي MSE',
     icon: 'server',
   },
   {
     id: 'server3',
-    label: 'سيرفر 2',
+    label: 'سيرفر 3',
     shortDesc: 'بث متصل',
     icon: 'radio',
   },
   {
     id: 'server4',
-    label: 'سيرفر 3',
+    label: 'سيرفر 4',
     shortDesc: 'تقطيع متدرج',
     icon: 'layers',
   },
   {
     id: 'server5',
-    label: 'سيرفر 4',
+    label: 'سيرفر 5',
     shortDesc: 'تشفير مضاد للحجب',
     icon: 'shield',
   },
   {
     id: 'server6',
-    label: 'سيرفر 5 (ينتظر بعض الوقت)',
+    label: 'سيرفر 6 (ينتظر بعض الوقت)',
     shortDesc: 'تحميل كامل قبل التشغيل',
     icon: 'download',
     isFullDownloadWait: true,
@@ -437,7 +429,7 @@ export function startMseMp4BoxEngine(
 
   void (async () => {
     try {
-      const serverTitle = transportMode === 'range' ? 'سيرفر 1' : 'سيرفر 2';
+      const serverTitle = transportMode === 'range' ? 'سيرفر 2' : 'سيرفر 3';
       onProgress({
         active: true,
         percent: 0,
@@ -600,7 +592,7 @@ export function startMseMp4BoxEngine(
                   totalBytes: totalSize,
                   speedMbps,
                   isWaitingForFullDownload: false,
-                  statusText: `${serverTitle} — ${percent}%`,
+                  statusText: `سيرفر 3 — ${percent}%`,
                 });
 
                 while (
@@ -719,7 +711,7 @@ export function startMseMp4BoxEngine(
                 totalBytes: totalSize,
                 speedMbps,
                 isWaitingForFullDownload: false,
-                statusText: `${serverTitle} — ${percent}%`,
+                statusText: `سيرفر 2 — ${percent}%`,
               });
             } catch (err) {
               if (stopped) return;
@@ -863,7 +855,7 @@ export function startRollingChunkedEngine(
 
   void (async () => {
     try {
-      const serverLabel = useXor ? 'سيرفر 4' : 'سيرفر 3';
+      const serverLabel = useXor ? 'سيرفر 5' : 'سيرفر 4';
       onProgress({
         active: true,
         percent: 0,
@@ -1143,7 +1135,7 @@ export function startFullDownloadEngine(
         totalBytes: 0,
         speedMbps: 0,
         isWaitingForFullDownload: true,
-        statusText: 'سيرفر 5 — 0%',
+        statusText: 'سيرفر 6 — 0%',
       });
 
       const targetUrl = appendQueryParam(rawUrl, 'mode', 'disguised_full');
@@ -1188,7 +1180,7 @@ export function startFullDownloadEngine(
             totalBytes,
             speedMbps,
             isWaitingForFullDownload: true,
-            statusText: `سيرفر 5 — ${percent}%`,
+            statusText: `سيرفر 6 — ${percent}%`,
           });
         }
       } else {

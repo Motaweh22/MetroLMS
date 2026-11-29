@@ -527,9 +527,13 @@ def _serve_authenticated_media_stream(
     is_disguised_mode = is_av_media and (
         has_header_token or is_xor_mode or stream_mode in {"disguised", "disguised_range", "disguised_full"}
     )
-    # Real browser <video> elements send `Sec-Fetch-Dest: video`; serving `application/octet-stream`
-    # with 1 MB Range chunks bypasses corporate firewall rules that stall `Content-Type: video/mp4`.
-    is_browser_video_tag = request.META.get("HTTP_SEC_FETCH_DEST") == "video"
+    # Real browser <video> elements send `Sec-Fetch-Dest: video` on HTTPS/localhost, or `st=<ticket>` with
+    # a browser User-Agent on plain HTTP LAN IPs; serving `application/octet-stream` with 1 MB Range chunks
+    # bypasses corporate firewall rules that stall `Content-Type: video/mp4`.
+    is_browser_video_tag = (
+        request.META.get("HTTP_SEC_FETCH_DEST") == "video"
+        or (has_valid_ticket and bool(request.META.get("HTTP_USER_AGENT")))
+    )
     is_octet_1mb_mode = is_av_media and not is_disguised_mode and (
         stream_mode == "octet_1mb" or (is_browser_video_tag and stream_mode != "clean_4mb")
     )
@@ -648,7 +652,7 @@ class MediaStreamTicketView(APIView):
             except MediaDomainError as exc:
                 return error_response(exc.code, exc.message, exc.status_code)
             ticket = mint_stream_ticket(user_id=request.user.id, kind="ref", target_id=ref.id)
-            return success_response({"ticket": ticket, "streamUrl": f"/api/media/references/{ref.id}/stream?st={ticket}"})
+            return success_response({"ticket": ticket, "streamUrl": f"/api/media/references/{ref.id}/stream?st={ticket}&mode=octet_1mb"})
 
         if asset_id:
             asset = MediaAsset.objects.filter(pk=asset_id).first()
@@ -657,7 +661,7 @@ class MediaStreamTicketView(APIView):
             if not _is_user_authorized_for_asset(request.user, asset):
                 return error_response("PERMISSION_DENIED", "غير مصرح لك بالوصول إلى هذا الملف.", status.HTTP_403_FORBIDDEN)
             ticket = mint_stream_ticket(user_id=request.user.id, kind="asset", target_id=asset.id)
-            return success_response({"ticket": ticket, "streamUrl": f"/api/media/assets/{asset.id}/stream?st={ticket}"})
+            return success_response({"ticket": ticket, "streamUrl": f"/api/media/assets/{asset.id}/stream?st={ticket}&mode=octet_1mb"})
 
         return error_response("VALIDATION_ERROR", "معرف أو رابط الوسائط مطلوب.", status.HTTP_400_BAD_REQUEST)
 

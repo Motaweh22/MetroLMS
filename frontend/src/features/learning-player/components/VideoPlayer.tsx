@@ -162,7 +162,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [protectedBlobUrl, setProtectedBlobUrl] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState<number>(0);
   const [resumedFromSeconds, setResumedFromSeconds] = useState<number | null>(null);
-  const [activeServer, setActiveServer] = useState<VideoServerId>('server2');
+  const [activeServer, setActiveServer] = useState<VideoServerId>('server1');
   const [downloadProgress, setDownloadProgress] = useState<VideoDownloadProgressState>(
     INITIAL_DOWNLOAD_PROGRESS
   );
@@ -802,13 +802,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     setHasError(false);
     setErrorCategory(null);
 
-    const hasBrowserMse =
-      typeof window !== 'undefined' && typeof window.MediaSource !== 'undefined';
-    const shouldRunMultiServerEngine =
-      activeServer !== 'server1' &&
-      (activeServer === 'server6' || (isProtectedSource(src) && hasBrowserMse));
-
-    if (shouldRunMultiServerEngine) {
+    if (activeServer !== 'server1') {
       setIsBuffering(true);
       setProtectedBlobUrl(null);
       updateRecoveryPhase('loading_metadata', 'جاري الاتصال بالسيرفر المختار...');
@@ -1966,7 +1960,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                 >
                   <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
                     <Icon name="download" size="lg" />
-                    <span>سيرفر 5 — {downloadProgress.percent}%</span>
+                    <span>سيرفر 6 — {downloadProgress.percent}%</span>
                   </div>
                   {downloadProgress.speedMbps > 0 && (
                     <span
