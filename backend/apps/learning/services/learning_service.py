@@ -4,7 +4,7 @@ from __future__ import annotations
 from django.db import transaction
 from django.utils import timezone
 
-from apps.courses.models import Course, LessonItem, PublishedCourseVersion
+from apps.courses.models import Course, LessonItem, Module, PublishedCourseVersion
 from apps.governance.services.governance_service import record_audit_log
 from apps.groups.models import GroupRenewalCycle, TrainingGroup
 from apps.identity.models import User
@@ -21,12 +21,82 @@ class LearningDomainError(Exception):
         self.status_code = status_code
 
 
+def _build_ordinal_position_map(lessons: list[LessonItem]) -> dict[tuple[int, int], LessonItem]:
+    """Map (module_ordinal_idx, lesson_ordinal_idx) -> LessonItem in exact CourseSerializer order."""
+    mod_order: list[int] = []
+    by_mod: dict[int, list[LessonItem]] = {}
+    for item in lessons:
+        mid = item.module_id
+        if mid not in by_mod:
+            mod_order.append(mid)
+            by_mod[mid] = []
+        by_mod[mid].append(item)
+    out: dict[tuple[int, int], LessonItem] = {}
+    for m_idx, mid in enumerate(mod_order):
+        for l_idx, item in enumerate(by_mod[mid]):
+            out[(m_idx, l_idx)] = item
+    return out
+
+
+def _sync_unsealed_attempt_to_latest_published_version(attempt: CourseAttempt, course: Course) -> None:
+    """Keep active unsealed CourseAttempt aligned when a course publishes a newer PublishedCourseVersion."""
+    if attempt.is_sealed:
+        return
+    latest_pub = PublishedCourseVersion.objects.filter(course=course).order_by("-version_number").first()
+    if latest_pub is None or attempt.published_version_id == latest_pub.id:
+        return
+
+    old_lessons = list(
+        LessonItem.objects.select_related("module")
+        .filter(module__published_version_id=attempt.published_version_id)
+        .order_by("module__sort_order", "module__id", "sort_order", "id")
+    )
+    new_lessons = list(
+        LessonItem.objects.select_related("module")
+        .filter(module__published_version_id=latest_pub.id)
+        .order_by("module__sort_order", "module__id", "sort_order", "id")
+    )
+    if not new_lessons:
+        return
+
+    old_ord = _build_ordinal_position_map(old_lessons)
+    old_to_ord = {item.id: pos for pos, item in old_ord.items()}
+    new_ord = _build_ordinal_position_map(new_lessons)
+    new_by_sort = {(nl.module.sort_order, nl.sort_order): nl for nl in new_lessons}
+    new_by_title = {nl.title: nl for nl in new_lessons}
+
+    old_to_new: dict[int, LessonItem] = {}
+    for ol in old_lessons:
+        ord_pos = old_to_ord.get(ol.id)
+        matched = (
+            (new_ord.get(ord_pos) if ord_pos is not None else None)
+            or new_by_sort.get((ol.module.sort_order, ol.sort_order))
+            or new_by_title.get(ol.title)
+        )
+        if matched is not None:
+            old_to_new[ol.id] = matched
+
+    used_new_ids: set[int] = set()
+    for lp in list(LessonProgress.objects.filter(course_attempt=attempt).order_by("-is_completed", "-updated_at", "id")):
+        target_lesson = old_to_new.get(lp.lesson_item_id)
+        if target_lesson is None or target_lesson.id in used_new_ids:
+            lp.delete()
+            continue
+        used_new_ids.add(target_lesson.id)
+        if lp.lesson_item_id != target_lesson.id:
+            lp.lesson_item = target_lesson
+            lp.save(update_fields=["lesson_item"])
+
+    attempt.published_version = latest_pub
+    attempt.save(update_fields=["published_version"])
+
+
 def compute_course_progress(attempt: CourseAttempt) -> dict:
     """Compute D-12 integer rounded progress with strict 100% gate (never persisted, OD-PF-02)."""
     pub_lessons = list(
         LessonItem.objects.select_related("module")
         .filter(module__published_version_id=attempt.published_version_id)
-        .order_by("module__sort_order", "sort_order", "id")
+        .order_by("module__sort_order", "module__id", "sort_order", "id")
     )
     lesson_ids = [l.id for l in pub_lessons]
     total = len(lesson_ids)
@@ -53,13 +123,22 @@ def compute_course_progress(attempt: CourseAttempt) -> dict:
             draft_lessons = list(
                 LessonItem.objects.select_related("module")
                 .filter(module__course_draft__course_id=course_id)
-                .order_by("module__sort_order", "sort_order", "id")
+                .order_by("module__sort_order", "module__id", "sort_order", "id")
             )
             if draft_lessons:
+                pub_ord = _build_ordinal_position_map(pub_lessons)
+                pub_id_to_ord = {item.id: pos for pos, item in pub_ord.items()}
+                draft_ord = _build_ordinal_position_map(draft_lessons)
                 by_pos = {(dl.module.sort_order, dl.sort_order): dl.id for dl in draft_lessons}
                 by_title = {dl.title: dl.id for dl in draft_lessons}
                 for pl in pub_lessons:
-                    matched_draft_id = by_pos.get((pl.module.sort_order, pl.sort_order)) or by_title.get(pl.title)
+                    ord_pos = pub_id_to_ord.get(pl.id)
+                    ord_draft = draft_ord.get(ord_pos) if ord_pos is not None else None
+                    matched_draft_id = (
+                        (ord_draft.id if ord_draft is not None else None)
+                        or by_pos.get((pl.module.sort_order, pl.sort_order))
+                        or by_title.get(pl.title)
+                    )
                     if matched_draft_id is not None:
                         pub_to_draft_id[pl.id] = matched_draft_id
 
@@ -320,6 +399,8 @@ def get_active_attempt_for_user(
 
     if attempt is None:
         raise LearningDomainError("ATTEMPT_NOT_FOUND", "لا توجد محاولة تعلم متاحة لهذه الدورة.", 404)
+    if attempt_id is None and not attempt.is_sealed:
+        _sync_unsealed_attempt_to_latest_published_version(attempt, course)
     return attempt
 
 
@@ -378,6 +459,8 @@ def _lock_attempt_and_lesson(
     if attempt is None:
         raise LearningDomainError("ATTEMPT_SEALED", "لا توجد محاولة نشطة غير مختومة لهذه الدورة.", 409)
 
+    _sync_unsealed_attempt_to_latest_published_version(attempt, course)
+
     lesson = LessonItem.objects.filter(
         pk=lesson_item_id,
         module__published_version_id=attempt.published_version_id,
@@ -387,10 +470,36 @@ def _lock_attempt_and_lesson(
             LessonItem.objects.select_related("module")
             .filter(pk=lesson_item_id, module__course_draft__course=course)
             .first()
+            or LessonItem.objects.select_related("module")
+            .filter(pk=lesson_item_id, module__published_version__course=course)
+            .first()
         )
         if draft_lesson is not None:
+            pub_lessons = list(
+                LessonItem.objects.select_related("module")
+                .filter(module__published_version_id=attempt.published_version_id)
+                .order_by("module__sort_order", "module__id", "sort_order", "id")
+            )
+            src_lessons = list(
+                LessonItem.objects.select_related("module")
+                .filter(
+                    module__course_draft_id=draft_lesson.module.course_draft_id
+                    if draft_lesson.module.course_draft_id is not None
+                    else None,
+                    module__published_version_id=draft_lesson.module.published_version_id
+                    if draft_lesson.module.published_version_id is not None
+                    else None,
+                )
+                .order_by("module__sort_order", "module__id", "sort_order", "id")
+            )
+            pub_ord = _build_ordinal_position_map(pub_lessons)
+            src_ord = _build_ordinal_position_map(src_lessons)
+            src_id_to_ord = {item.id: pos for pos, item in src_ord.items()}
+            target_ord = src_id_to_ord.get(draft_lesson.id)
+
             lesson = (
-                LessonItem.objects.filter(
+                (pub_ord.get(target_ord) if target_ord is not None else None)
+                or LessonItem.objects.filter(
                     module__published_version_id=attempt.published_version_id,
                     module__sort_order=draft_lesson.module.sort_order,
                     sort_order=draft_lesson.sort_order,
@@ -400,6 +509,33 @@ def _lock_attempt_and_lesson(
                     title=draft_lesson.title,
                 ).first()
             )
+            if lesson is None and draft_lesson.module.course_draft_id is not None:
+                target_mod = (
+                    Module.objects.filter(
+                        published_version_id=attempt.published_version_id,
+                        sort_order=draft_lesson.module.sort_order,
+                    ).first()
+                    or Module.objects.filter(
+                        published_version_id=attempt.published_version_id,
+                        title=draft_lesson.module.title,
+                    ).first()
+                )
+                if target_mod is None:
+                    target_mod = Module.objects.create(
+                        published_version_id=attempt.published_version_id,
+                        title=draft_lesson.module.title,
+                        sort_order=draft_lesson.module.sort_order,
+                    )
+                lesson = LessonItem.objects.create(
+                    module=target_mod,
+                    title=draft_lesson.title,
+                    description=draft_lesson.description or "",
+                    lesson_type=draft_lesson.lesson_type,
+                    sort_order=draft_lesson.sort_order,
+                    external_video_url=draft_lesson.external_video_url,
+                    duration_seconds=draft_lesson.duration_seconds,
+                    download_policy=draft_lesson.download_policy,
+                )
     if lesson is None:
         raise LearningDomainError("LESSON_NOT_IN_ATTEMPT", "الدرس غير موجود في نسخة المحاولة الحالية.", 404)
     return attempt, lesson

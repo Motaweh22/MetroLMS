@@ -835,6 +835,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           if (cancelled || generation !== sourceGenerationRef.current) return;
           setDownloadProgress(progState);
         },
+        onDurationResolved: (durSec: number) => {
+          if (cancelled || generation !== sourceGenerationRef.current) return;
+          if (Number.isFinite(durSec) && durSec > 0) {
+            durationRef.current = durSec;
+            setDuration(durSec);
+          }
+        },
         onError: () => {
           if (cancelled || generation !== sourceGenerationRef.current) return;
           setDownloadProgress(INITIAL_DOWNLOAD_PROGRESS);
@@ -998,7 +1005,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   useEffect(() => {
     hasCompletedRef.current = isCompleted;
     canSeekFreelyRef.current = Boolean(isCompleted || isReadOnly || allowFreeSeek);
-  }, [isCompleted, isReadOnly, allowFreeSeek]);
+  }, [itemId, isCompleted, isReadOnly, allowFreeSeek]);
 
   useEffect(() => {
     const safeMax = Math.max(initialPosition, furthestWatched);
@@ -1045,6 +1052,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     setResumedFromSeconds(null);
 
     const initialFurthest = Math.max(initialPosition, furthestWatched);
+    hasCompletedRef.current = isCompleted;
+    durationRef.current = 0;
+    setDuration(0);
     currentTimeRef.current = initialPosition;
     lastMediaProgressTimeRef.current = initialPosition;
     setCurrentTime(initialPosition);
@@ -1062,7 +1072,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       assignProgrammaticCurrentTime(videoRef.current, initialPosition);
       videoRef.current.playbackRate = playbackRate;
     }
-  }, [itemId, src, initialPosition, furthestWatched, playbackRate, isProtectedSource, assignProgrammaticCurrentTime]);
+  }, [itemId, src, isCompleted, initialPosition, furthestWatched, playbackRate, isProtectedSource, assignProgrammaticCurrentTime]);
 
   // Apply playbackRate changes without resetting currentTime or playback state
   useEffect(() => {
@@ -1244,11 +1254,19 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     setFurthestWatchedSecs((prev) => {
       const newFurthest = Math.max(prev, curr);
       furthestWatchedRef.current = Math.max(furthestWatchedRef.current, newFurthest);
-      // Check 90% completion threshold
-      const totalDur = videoRef.current?.duration || duration;
+      // Check 90% completion threshold (guard against MSE Infinity duration before endOfStream)
+      const rawVideoDur = videoRef.current?.duration ?? 0;
+      const totalDur =
+        Number.isFinite(rawVideoDur) && rawVideoDur > 0
+          ? rawVideoDur
+          : Number.isFinite(durationRef.current) && durationRef.current > 0
+            ? durationRef.current
+            : Number.isFinite(duration) && duration > 0
+              ? duration
+              : 0;
       if (
         totalDur > 0 &&
-        newFurthest / totalDur > 0.9 &&
+        (newFurthest / totalDur > 0.9 || curr >= totalDur - 0.35) &&
         !hasCompletedRef.current &&
         itemId
       ) {
@@ -1755,6 +1773,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               }
             }}
             onLoadedMetadata={handleLoadedMetadata}
+            onDurationChange={() => {
+              const dur = videoRef.current?.duration ?? 0;
+              if (Number.isFinite(dur) && dur > 0) {
+                durationRef.current = dur;
+                setDuration(dur);
+              }
+            }}
             onLoadedData={() => {
               if (videoRef.current && videoRef.current.readyState >= 2 && !videoRef.current.paused) {
                 setIsBuffering(false);
@@ -1916,7 +1941,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               clearWatchdog();
               const mediaErrCode = videoRef.current?.error?.code;
               const curr = videoRef.current?.currentTime ?? currentTimeRef.current;
-              const dur = videoRef.current?.duration || durationRef.current || duration;
+              const rawErrDur = videoRef.current?.duration ?? 0;
+              const dur =
+                Number.isFinite(rawErrDur) && rawErrDur > 0
+                  ? rawErrDur
+                  : durationRef.current || duration;
               // Trailing corrupt AAC/frame packets near EOF (MEDIA_ERR_DECODE=3) after active playback
               // should gracefully finish playback instead of discarding progress or blaming network loading.
               if (

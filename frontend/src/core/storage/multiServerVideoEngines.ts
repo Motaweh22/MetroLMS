@@ -270,6 +270,7 @@ export interface MultiServerEngineCallbacks {
   onAttachBlobUrl: (url: string, options: { preserveTime: boolean; isFinal?: boolean }) => void;
   onProgress: (state: VideoDownloadProgressState) => void;
   onError: () => void;
+  onDurationResolved?: (durationSeconds: number) => void;
 }
 
 export interface ActiveServerEngineHandle {
@@ -334,6 +335,8 @@ export function startMseMp4BoxEngine(
   let readyFired = false;
   let pendingSeekSeconds: number | null = null;
   let nextOffset = 0;
+  let knownDurationSeconds = 0;
+  let eofFlushed = false;
   let switchedStreamToRange = transportMode === 'range';
   let streamReaderCancel: (() => void) | null = null;
 
@@ -405,6 +408,7 @@ export function startMseMp4BoxEngine(
       clearMp4BoxInternalCache(mp4boxfile);
       const seekInfo = mp4boxfile.seek(targetSeconds, true);
       if (seekInfo && typeof seekInfo.offset === 'number' && seekInfo.offset >= 0) {
+        eofFlushed = false;
         nextOffset = seekInfo.offset;
         switchedStreamToRange = true;
         if (streamReaderCancel) {
@@ -458,8 +462,36 @@ export function startMseMp4BoxEngine(
       let fetchedBytes = 0;
       const CHUNK_SIZE = 2 * 1024 * 1024;
 
+      const syncMseDurationAndEof = () => {
+        if (stopped || !ms || activeSbs.length === 0) return;
+        const allIdle = activeSbs.every((s) => !s.updating && s.queue.length === 0);
+        if (!allIdle) return;
+        if (
+          knownDurationSeconds > 0 &&
+          ms.readyState === 'open' &&
+          (!Number.isFinite(ms.duration) || Math.abs(ms.duration - knownDurationSeconds) > 0.5)
+        ) {
+          try {
+            ms.duration = knownDurationSeconds;
+          } catch {
+            // Ignore duration sync errors
+          }
+        }
+        if (eofFlushed && ms.readyState === 'open') {
+          try {
+            ms.endOfStream();
+          } catch {
+            // Ignore endOfStream errors
+          }
+        }
+      };
+
       const drainSb = (sb: SourceBufferWithQueue) => {
-        if (stopped || sb.updating || sb.queue.length === 0) return;
+        if (stopped || sb.updating) return;
+        if (sb.queue.length === 0) {
+          syncMseDurationAndEof();
+          return;
+        }
         const nextBuf = sb.queue.shift();
         if (!nextBuf) return;
         try {
@@ -487,7 +519,12 @@ export function startMseMp4BoxEngine(
         readyFired = true;
         try {
           if (readyInfo.duration && readyInfo.timescale) {
-            ms.duration = readyInfo.duration / readyInfo.timescale;
+            const durSec = readyInfo.duration / readyInfo.timescale;
+            if (Number.isFinite(durSec) && durSec > 0) {
+              knownDurationSeconds = durSec;
+              callbacks.onDurationResolved?.(durSec);
+              ms.duration = durSec;
+            }
           }
         } catch {
           // Ignore duration assignment errors
@@ -613,7 +650,9 @@ export function startMseMp4BoxEngine(
               }
               streamReaderCancel = null;
               if (!stopped && !switchedStreamToRange) {
+                eofFlushed = true;
                 mp4boxfile.flush();
+                syncMseDurationAndEof();
                 onProgress({ ...INITIAL_DOWNLOAD_PROGRESS, active: false });
                 return;
               }
@@ -638,6 +677,18 @@ export function startMseMp4BoxEngine(
             const bufAhead = getBufferedAheadSeconds(videoEl, curTime);
 
             if ((readyFired && bufAhead > 90) || nextOffset >= totalSize) {
+              if (nextOffset >= totalSize) {
+                if (!eofFlushed) {
+                  eofFlushed = true;
+                  try {
+                    mp4boxfile.flush();
+                  } catch {
+                    // Ignore flush errors
+                  }
+                  syncMseDurationAndEof();
+                }
+                onProgress({ ...INITIAL_DOWNLOAD_PROGRESS, active: false });
+              }
               await new Promise<void>((resolve) => {
                 const tm = setTimeout(resolve, 300);
                 seekWakeup = () => {
@@ -655,6 +706,7 @@ export function startMseMp4BoxEngine(
                 try {
                   const sk = mp4boxfile.seek(latestCur, true);
                   if (sk && typeof sk.offset === 'number' && sk.offset < totalSize) {
+                    eofFlushed = false;
                     nextOffset = sk.offset;
                   }
                 } catch {
@@ -768,6 +820,8 @@ export function startRollingChunkedEngine(
   let pendingSeekSeconds: number | null = null;
   let nextOffset = 0;
   let totalSize = 0;
+  let knownDurationSeconds = 0;
+  let eofFlushed = false;
   let activeChunkCtrls: AbortController[] = [];
   let seekWakeup: (() => void) | null = null;
   let seekEpoch = 0;
@@ -825,6 +879,7 @@ export function startRollingChunkedEngine(
           const endSeek = mp4boxfile.seek(targetSeconds + bufAhead - 0.5, true);
           if (endSeek && typeof endSeek.offset === 'number' && endSeek.offset >= 0) {
             seekEpoch += 1;
+            eofFlushed = false;
             nextOffset = endSeek.offset;
             abortInFlightChunks();
             if (seekWakeup) seekWakeup();
@@ -844,6 +899,7 @@ export function startRollingChunkedEngine(
       const seekInfo = mp4boxfile.seek(targetSeconds, true);
       if (seekInfo && typeof seekInfo.offset === 'number' && seekInfo.offset >= 0) {
         seekEpoch += 1;
+        eofFlushed = false;
         nextOffset = seekInfo.offset;
         abortInFlightChunks();
         if (seekWakeup) seekWakeup();
@@ -886,8 +942,36 @@ export function startRollingChunkedEngine(
       const modeParam = useXor ? 'xor_range' : 'disguised_range';
       const targetUrl = appendQueryParam(rawUrl, 'mode', modeParam);
 
+      const syncMseDurationAndEof = () => {
+        if (stopped || !ms || activeSbs.length === 0) return;
+        const allIdle = activeSbs.every((s) => !s.updating && s.queue.length === 0);
+        if (!allIdle) return;
+        if (
+          knownDurationSeconds > 0 &&
+          ms.readyState === 'open' &&
+          (!Number.isFinite(ms.duration) || Math.abs(ms.duration - knownDurationSeconds) > 0.5)
+        ) {
+          try {
+            ms.duration = knownDurationSeconds;
+          } catch {
+            // Ignore duration sync errors
+          }
+        }
+        if (eofFlushed && ms.readyState === 'open') {
+          try {
+            ms.endOfStream();
+          } catch {
+            // Ignore endOfStream errors
+          }
+        }
+      };
+
       const drainSb = (sb: SourceBufferWithQueue) => {
-        if (stopped || sb.updating || sb.queue.length === 0) return;
+        if (stopped || sb.updating) return;
+        if (sb.queue.length === 0) {
+          syncMseDurationAndEof();
+          return;
+        }
         const nextBuf = sb.queue.shift();
         if (!nextBuf) return;
         try {
@@ -917,7 +1001,12 @@ export function startRollingChunkedEngine(
         readyFired = true;
         try {
           if (readyInfo.duration && readyInfo.timescale) {
-            ms.duration = readyInfo.duration / readyInfo.timescale;
+            const durSec = readyInfo.duration / readyInfo.timescale;
+            if (Number.isFinite(durSec) && durSec > 0) {
+              knownDurationSeconds = durSec;
+              callbacks.onDurationResolved?.(durSec);
+              ms.duration = durSec;
+            }
           }
         } catch {
           // Ignore
@@ -997,6 +1086,15 @@ export function startRollingChunkedEngine(
             // Pause prefetching when > 120s is buffered ahead or we reached EOF, waking immediately on seek
             if ((readyFired && bufAhead > 120) || nextOffset >= totalSize) {
               if (nextOffset >= totalSize) {
+                if (!eofFlushed && mp4boxfile) {
+                  eofFlushed = true;
+                  try {
+                    mp4boxfile.flush();
+                  } catch {
+                    // Ignore flush errors
+                  }
+                  syncMseDurationAndEof();
+                }
                 onProgress({ ...INITIAL_DOWNLOAD_PROGRESS, active: false });
               }
               await new Promise<void>((resolve) => {
@@ -1015,6 +1113,7 @@ export function startRollingChunkedEngine(
                 try {
                   const sk = mp4boxfile.seek(latestCur, true);
                   if (sk && typeof sk.offset === 'number' && sk.offset < totalSize) {
+                    eofFlushed = false;
                     nextOffset = sk.offset;
                   }
                 } catch {

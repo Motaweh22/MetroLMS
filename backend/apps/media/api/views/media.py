@@ -140,6 +140,8 @@ def _resolve_single_byte_range(
                 if _decimal_lt(end_str, file_size_str)
                 else file_size - 1
             )
+            if is_av_media and open_range_chunk_bytes == _OCTET_1MB_CHUNK_BYTES:
+                end = min(end, start + open_range_chunk_bytes - 1)
         elif is_av_media:
             end = min(file_size - 1, start + open_range_chunk_bytes - 1)
         else:
