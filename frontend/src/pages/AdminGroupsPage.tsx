@@ -355,7 +355,9 @@ export const AdminGroupsPage: React.FC = () => {
       (g) => g.adminStatus === 'active' && (g.timeStatus || 'active') === 'active'
     ).length;
     const totalTrainees = groups.reduce(
-      (sum, g) => sum + (Number(g.totalTraineesCount ?? (g as any).traineeCount ?? 0) || 0),
+      (sum, g) =>
+        sum +
+        (Number(g.totalTraineesCount ?? (g as typeof g & { traineeCount?: number }).traineeCount ?? 0) || 0),
       0
     );
     const attention = groups.reduce(
@@ -777,7 +779,7 @@ export const AdminGroupsPage: React.FC = () => {
 
                       {/* Courses count */}
                       <td className="py-3.5 px-3 whitespace-nowrap text-xs text-text font-medium">
-                        {Number(g.totalCoursesCount ?? (g as any).courseCount ?? 0) || 0} مقرر
+                        {Number(g.totalCoursesCount ?? (g as typeof g & { courseCount?: number }).courseCount ?? 0) || 0} مقرر
                       </td>
 
                       {/* Dates */}

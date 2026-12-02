@@ -47,11 +47,24 @@ export interface UserOverviewMemberGroup {
   joinSource: string;
 }
 
+export interface UserOverviewReminderCourse {
+  id: string;
+  title: string;
+  groupId?: string | null;
+  groupName?: string | null;
+  cycleCode?: string | null;
+  progressPercentage: number;
+  isCompleted: boolean;
+}
+
 export interface UserOverviewData {
   enrolledCourses: UserOverviewEnrolledCourse[];
   assignedOrCreatedCourses: UserOverviewAssignedCourse[];
   supervisedGroups: UserOverviewSupervisedGroup[];
   memberGroups: UserOverviewMemberGroup[];
+  reminderCourses?: UserOverviewReminderCourse[];
+  reminderCoursesCount?: number;
+  completedReminderCoursesCount?: number;
 }
 
 export interface PublicUserOverviewResponse {

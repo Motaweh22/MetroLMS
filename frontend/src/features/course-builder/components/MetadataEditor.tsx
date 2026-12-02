@@ -10,7 +10,7 @@ import { useAuth } from '@/features/auth/hooks/useAuth';
 import { userManagementApi } from '@/features/user-management/services/userManagementApi';
 import { AudienceSelectionModal } from './AudienceSelectionModal';
 import { AudienceSectionCard } from './AudienceSectionCard';
-import { blockInvalidNumberKeys, sanitizePhoneInput } from '@/core/utils/numericInput';
+import { blockInvalidNumberKeys } from '@/core/utils/numericInput';
 import { DEFAULT_LEADERSHIP_TITLES } from '@/core/user-management/types';
 
 const DEFAULT_LEADERSHIP_TITLE_OPTIONS: Array<{ id: number; label: string }> =
@@ -189,48 +189,93 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
   };
 
   // --- Course WhatsApp Overrides ---
-  const hasWhatsAppOverride = Boolean(
-    course.whatsappContacts && course.whatsappContacts.length > 0
+  const confirmedWhatsAppContacts = course.whatsappContacts || [];
+  const [isWhatsAppOverrideOpen, setIsWhatsAppOverrideOpen] = useState<boolean>(
+    confirmedWhatsAppContacts.length > 0
   );
+  const [draftWaName, setDraftWaName] = useState<string>('');
+  const [draftWaNumber, setDraftWaNumber] = useState<string>('');
+  const [draftWaRole, setDraftWaRole] = useState<string>('محاضر المقرر');
+  const [editingWaIndex, setEditingWaIndex] = useState<number | null>(null);
+  const [waInputError, setWaInputError] = useState<string | null>(null);
+
+  const normalizeWa11Digits = (raw: string): string => {
+    const digits = raw.replace(/\D/g, '');
+    if (digits.startsWith('20') && digits.length === 12) {
+      return `0${digits.slice(2)}`.slice(0, 11);
+    }
+    return digits.slice(0, 11);
+  };
+
+  const hasWhatsAppOverride = isWhatsAppOverrideOpen || confirmedWhatsAppContacts.length > 0;
+
+  const resetWaDraft = (defaultRole = 'دعم المقرر') => {
+    setDraftWaName('');
+    setDraftWaNumber('');
+    setDraftWaRole(defaultRole);
+    setEditingWaIndex(null);
+    setWaInputError(null);
+  };
 
   const handleEnableOverride = () => {
-    handleFieldChange('whatsappContacts', [
-      {
-        name: course.lecturerName || 'محاضر المقرر',
-        number: '',
-        role: 'محاضر المقرر',
-      },
-    ]);
+    setIsWhatsAppOverrideOpen(true);
+    if (!draftWaName && confirmedWhatsAppContacts.length === 0) {
+      setDraftWaName(course.lecturerName || '');
+      setDraftWaRole('محاضر المقرر');
+    }
+    setWaInputError(null);
   };
 
   const handleClearOverride = () => {
+    setIsWhatsAppOverrideOpen(false);
+    resetWaDraft('محاضر المقرر');
     handleFieldChange('whatsappContacts', []);
   };
 
-  const handleAddContact = () => {
-    const current = course.whatsappContacts || [];
-    handleFieldChange('whatsappContacts', [
-      ...current,
-      { name: '', number: '', role: 'دعم المقرر' },
-    ]);
+  const handleStartEditContact = (index: number) => {
+    const target = confirmedWhatsAppContacts[index];
+    if (!target) return;
+    setEditingWaIndex(index);
+    setDraftWaName(target.name || '');
+    setDraftWaNumber(normalizeWa11Digits(target.number || ''));
+    setDraftWaRole(target.role || 'دعم المقرر');
+    setWaInputError(null);
   };
 
-  const handleUpdateContact = (
-    index: number,
-    field: 'name' | 'number' | 'role',
-    value: string
-  ) => {
-    const current = [...(course.whatsappContacts || [])];
-    if (current[index]) {
-      current[index] = { ...current[index], [field]: value };
-      handleFieldChange('whatsappContacts', current);
+  const handleCancelEditContact = () => {
+    resetWaDraft(confirmedWhatsAppContacts.length === 0 ? 'محاضر المقرر' : 'دعم المقرر');
+  };
+
+  const handleConfirmAddContact = () => {
+    const digitsOnly = draftWaNumber.replace(/\D/g, '');
+    if (digitsOnly.length !== 11) {
+      setWaInputError('يرجى إدخال رقم واتساب مكون من 11 رقماً بالضبط (مثال: 01012345678).');
+      return;
     }
+    const nextContact = {
+      name: draftWaName.trim() || course.lecturerName || 'دعم المقرر',
+      number: digitsOnly,
+      role: draftWaRole.trim() || 'دعم المقرر',
+    };
+    if (editingWaIndex !== null && editingWaIndex >= 0 && editingWaIndex < confirmedWhatsAppContacts.length) {
+      const updated = [...confirmedWhatsAppContacts];
+      updated[editingWaIndex] = nextContact;
+      handleFieldChange('whatsappContacts', updated);
+    } else {
+      handleFieldChange('whatsappContacts', [...confirmedWhatsAppContacts, nextContact]);
+    }
+    resetWaDraft('دعم المقرر');
   };
 
   const handleRemoveContact = (index: number) => {
-    const current = [...(course.whatsappContacts || [])];
+    const current = [...confirmedWhatsAppContacts];
     current.splice(index, 1);
     handleFieldChange('whatsappContacts', current);
+    if (editingWaIndex === index) {
+      resetWaDraft(current.length === 0 ? 'محاضر المقرر' : 'دعم المقرر');
+    } else if (editingWaIndex !== null && index < editingWaIndex) {
+      setEditingWaIndex(editingWaIndex - 1);
+    }
   };
 
   // --- Target Job Titles ---
@@ -1438,68 +1483,150 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
                 </Button>
               </div>
 
-              <div className="space-y-2.5">
-                {(course.whatsappContacts || []).map((contact, idx) => (
-                  <div
-                    key={idx}
-                    className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center p-3 rounded-xl border border-border bg-bg-alt/40"
-                    data-testid={`wa-override-item-${idx}`}
+              {/* Confirmed WhatsApp Contacts Chips (matching Co-Lecturers pattern) */}
+              <div
+                className="flex flex-wrap gap-2 items-center min-h-[42px] p-2.5 rounded-xl bg-neutral-light border border-border"
+                data-testid="wa-confirmed-list"
+              >
+                {confirmedWhatsAppContacts.length === 0 ? (
+                  <span className="text-xs text-text-muted italic px-2">
+                    لم يتم تأكيد إضافة أي رقم واتساب بعد — أدخل البيانات بالأسفل ثم اضغط «تأكيد الإضافة».
+                  </span>
+                ) : (
+                  confirmedWhatsAppContacts.map((contact, idx) => {
+                    const isBeingEdited = editingWaIndex === idx;
+                    return (
+                    <span
+                      key={`${contact.number}-${idx}`}
+                      className={`inline-flex items-center gap-2 px-3 py-1.5 bg-surface border rounded-lg text-xs font-medium text-text-heading shadow-2xs transition-colors ${
+                        isBeingEdited
+                          ? 'border-primary ring-2 ring-primary/25'
+                          : 'border-success/40'
+                      }`}
+                      data-testid={`wa-override-item-${idx}`}
+                    >
+                      <WhatsAppBrandIcon className="w-3.5 h-3.5 text-success shrink-0" />
+                      <span className="font-bold text-text-heading">{contact.name || 'دعم المقرر'}</span>
+                      <span className="font-mono text-success font-semibold" dir="ltr">
+                        {normalizeWa11Digits(contact.number || '') || contact.number}
+                      </span>
+                      {contact.role && (
+                        <Badge variant="neutral" size="sm" className="text-[10px]">
+                          {contact.role}
+                        </Badge>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleStartEditContact(idx)}
+                        className="text-primary hover:text-primary-dark font-bold text-xs transition-colors"
+                        data-testid={`btn-edit-wa-contact-${idx}`}
+                        title="تعديل رقم الواتساب"
+                        aria-label="تعديل رقم الواتساب"
+                      >
+                        <Icon name="edit" size="sm" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveContact(idx)}
+                        className="text-danger hover:text-danger-dark font-bold text-xs transition-colors"
+                        data-testid={`btn-remove-wa-contact-${idx}`}
+                        title="إزالة رقم الواتساب"
+                        aria-label="إزالة رقم الواتساب"
+                      >
+                        ✕
+                      </button>
+                    </span>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Add / Edit & Confirm WhatsApp Contact Row */}
+              <div className="space-y-1.5 pt-1">
+                <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+                  <input
+                    type="text"
+                    value={draftWaName}
+                    onChange={(e) => {
+                      setDraftWaName(e.target.value);
+                      if (waInputError) setWaInputError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleConfirmAddContact();
+                      }
+                    }}
+                    placeholder="اسم جهة الاتصال"
+                    className="w-full sm:flex-1 px-3 py-2 text-xs bg-surface border border-border rounded-xl text-text placeholder:text-text-muted/70 focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-colors"
+                    data-testid="wa-contact-name-input"
+                  />
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={11}
+                    dir="ltr"
+                    value={draftWaNumber}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleConfirmAddContact();
+                        return;
+                      }
+                      blockInvalidNumberKeys(e, false);
+                    }}
+                    onChange={(e) => {
+                      setDraftWaNumber(e.target.value.replace(/\D/g, '').slice(0, 11));
+                      if (waInputError) setWaInputError(null);
+                    }}
+                    placeholder="11 رقماً (مثال: 01012345678)"
+                    className="w-full sm:flex-1 px-3 py-2 text-xs font-mono text-right bg-surface border border-border rounded-xl text-text placeholder:text-text-muted/70 focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-colors"
+                    data-testid="wa-contact-number-input"
+                  />
+                  <input
+                    type="text"
+                    value={draftWaRole}
+                    onChange={(e) => setDraftWaRole(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleConfirmAddContact();
+                      }
+                    }}
+                    placeholder="الصفة (مثال: محاضر المقرر)"
+                    className="w-full sm:flex-1 px-3 py-2 text-xs bg-surface border border-border rounded-xl text-text placeholder:text-text-muted/70 focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-colors"
+                    data-testid="wa-contact-role-input"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleConfirmAddContact}
+                    disabled={draftWaNumber.replace(/\D/g, '').length !== 11}
+                    className="text-xs font-bold shrink-0 border-success/50 text-success bg-surface hover:bg-success/10 hover:border-success disabled:opacity-50"
+                    data-testid="btn-confirm-wa-contact"
                   >
-                    <input
-                      type="text"
-                      value={contact.name}
-                      onChange={(e) => handleUpdateContact(idx, 'name', e.target.value)}
-                      placeholder="اسم جهة الاتصال"
-                      className="w-full sm:flex-1 px-3 py-2 text-xs bg-surface border border-border rounded-xl text-text placeholder:text-text-muted/70 focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-colors"
-                      data-testid={`wa-contact-name-input-${idx}`}
-                    />
-                    <input
-                      type="tel"
-                      inputMode="tel"
-                      maxLength={15}
-                      dir="ltr"
-                      value={contact.number}
-                      onChange={(e) => handleUpdateContact(idx, 'number', sanitizePhoneInput(e.target.value, 15))}
-                      placeholder="رقم الهاتف (مثال: 01012345678)"
-                      className="w-full sm:flex-1 px-3 py-2 text-xs font-mono text-right bg-surface border border-border rounded-xl text-text placeholder:text-text-muted/70 focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-colors"
-                      data-testid={`wa-contact-number-input-${idx}`}
-                    />
-                    <input
-                      type="text"
-                      value={contact.role || ''}
-                      onChange={(e) => handleUpdateContact(idx, 'role', e.target.value)}
-                      placeholder="الصفة (مثال: محاضر المقرر)"
-                      className="w-full sm:flex-1 px-3 py-2 text-xs bg-surface border border-border rounded-xl text-text placeholder:text-text-muted/70 focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-colors"
-                      data-testid={`wa-contact-role-input-${idx}`}
-                    />
+                    <Icon name="checkCircle" size="sm" className="ml-1" />
+                    <span>{editingWaIndex !== null ? 'حفظ التعديل' : 'تأكيد الإضافة'}</span>
+                  </Button>
+                  {editingWaIndex !== null && (
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => handleRemoveContact(idx)}
-                      className="text-danger border-danger/30 bg-surface hover:bg-danger/10 hover:border-danger/60 px-2.5 shrink-0 self-end sm:self-auto"
-                      data-testid={`btn-remove-wa-contact-${idx}`}
-                      title="حذف الرقم"
-                      aria-label="حذف الرقم"
+                      onClick={handleCancelEditContact}
+                      className="text-xs font-bold shrink-0 border-border text-text-muted bg-surface hover:bg-neutral-light"
+                      data-testid="btn-cancel-edit-wa-contact"
                     >
-                      <Icon name="trash" size="sm" />
+                      <span>إلغاء</span>
                     </Button>
-                  </div>
-                ))}
-              </div>
-
-              <div className="pt-1">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleAddContact}
-                  className="text-xs font-bold border-primary/40 text-primary bg-surface hover:bg-primary/10 hover:border-primary"
-                  data-testid="btn-add-wa-contact"
-                >
-                  <Icon name="plus" size="sm" className="ml-1.5" />
-                  <span>إضافة رقم تواصل آخر</span>
-                </Button>
+                  )}
+                </div>
+                {waInputError && (
+                  <p className="text-[11px] text-danger font-medium" data-testid="wa-input-error">
+                    {waInputError}
+                  </p>
+                )}
               </div>
             </div>
           ) : (

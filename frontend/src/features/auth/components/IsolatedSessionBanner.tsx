@@ -123,6 +123,7 @@ export const IsolatedSessionBanner: React.FC = () => {
   );
 
   const isTokenStrictlyValid = Boolean(
+    import.meta.env.DEV &&
     user &&
     storedSession?.token &&
     new RegExp(`^mock_jwt_${user.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}_(\\d{13})$`).test(storedSession.token)

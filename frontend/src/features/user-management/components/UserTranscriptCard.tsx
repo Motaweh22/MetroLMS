@@ -24,7 +24,7 @@ export const UserTranscriptCard: React.FC<UserTranscriptCardProps> = ({ metrics 
         </span>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         {/* Metric 1: Total Learning Hours */}
         <div
           data-testid="metric-learning-hours"
@@ -130,7 +130,66 @@ export const UserTranscriptCard: React.FC<UserTranscriptCardProps> = ({ metrics 
             </p>
           </div>
         </div>
+
+        {/* Metric 5: Reminder / Refresher Courses */}
+        <div
+          data-testid="metric-reminder-courses"
+          className="bg-surface border border-warning/35 rounded-xl p-4 sm:p-5 flex flex-col justify-between shadow-sm hover:border-warning/60 transition-colors"
+        >
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-xs font-semibold text-text-muted">الدورات التذكيرية</span>
+            <div className="w-9 h-9 rounded-lg bg-warning/15 text-warning-dark flex items-center justify-center">
+              <Icon name="refresh" size="md" />
+            </div>
+          </div>
+          <div>
+            <div className="text-2xl sm:text-3xl font-extrabold text-warning-dark tracking-tight">
+              {metrics.reminderCoursesCount ?? 0}{' '}
+              <span className="text-xs sm:text-sm font-semibold text-text-muted">دورة</span>
+            </div>
+            <p className="text-[11px] text-text-muted mt-1 leading-normal">
+              مكتملة:{' '}
+              <strong className="text-success">{metrics.completedReminderCoursesCount ?? 0}</strong>{' '}
+              من إجمالي التذكيري
+            </p>
+          </div>
+        </div>
       </div>
+
+      {/* Detailed Reminder Courses Taken List */}
+      {metrics.reminderCourses && metrics.reminderCourses.length > 0 && (
+        <div
+          data-testid="transcript-reminder-courses-summary"
+          className="bg-warning/5 border border-warning/30 rounded-xl p-4 space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-text-heading flex items-center gap-1.5">
+              <Icon name="refresh" size="sm" className="text-warning-dark" />
+              المقررات التي حصل فيها المتدرب على دورات تذكيرية ({metrics.reminderCourses.length}):
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {metrics.reminderCourses.map((rc) => (
+              <span
+                key={`${rc.courseId}-${rc.groupName || ''}`}
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface border border-warning/30 text-xs shadow-2xs"
+              >
+                <span className="font-bold text-text-heading">{rc.courseTitle}</span>
+                {rc.groupName && (
+                  <span className="text-[11px] text-text-muted">({rc.groupName})</span>
+                )}
+                <span
+                  className={`text-[11px] font-bold ${
+                    rc.status === 'completed' ? 'text-success' : 'text-warning-dark'
+                  }`}
+                >
+                  {rc.progressPercent}%
+                </span>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -238,13 +238,99 @@ class AdminGroupDetailView(APIView):
                 )
             group.auto_renewal_enabled = auto_renewal
             group.interval_days = interval
-        group.save()
-        _sync_group_instructors(
-            group,
-            request.data.get("primaryInstructorId") if "primaryInstructorId" in request.data else None,
-            request.data.get("assistantLecturerIds") if "assistantLecturerIds" in request.data else None,
-            actor=request.user,
-        )
+
+        validated_resources: list[tuple[int | None, str, str, str]] | None = None
+        if "resources" in request.data:
+            from django.core.exceptions import ValidationError as DjangoValidationError
+            from shared.validators import normalize_nfc_stripped, validate_https_url
+
+            raw_resources = request.data.get("resources")
+            if not isinstance(raw_resources, list):
+                return error_response(
+                    "VALIDATION_ERROR",
+                    "حقل الموارد (resources) يجب أن يكون قائمة صالحة.",
+                    status.HTTP_400_BAD_REQUEST,
+                )
+            provider_map = {
+                "teams": "teams",
+                "zoom": "zoom",
+                "meet": "meet",
+                "google_meet": "meet",
+                "other": "other",
+                "link": "other",
+            }
+            validated_resources = []
+            for idx, item in enumerate(raw_resources):
+                if not isinstance(item, dict):
+                    return error_response(
+                        "VALIDATION_ERROR",
+                        f"عنصر المورد رقم {idx + 1} غير صالح.",
+                        status.HTTP_400_BAD_REQUEST,
+                    )
+                res_title = normalize_nfc_stripped(str(item.get("title") or ""))
+                res_url = str(item.get("meetingUrl") or item.get("url") or "").strip()
+                raw_provider = str(item.get("provider") or item.get("type") or "other").strip().lower()
+                res_provider = provider_map.get(raw_provider)
+                if not res_title:
+                    return error_response(
+                        "VALIDATION_ERROR",
+                        f"عنوان المورد رقم {idx + 1} مطلوب.",
+                        status.HTTP_400_BAD_REQUEST,
+                    )
+                if res_provider is None:
+                    return error_response(
+                        "VALIDATION_ERROR",
+                        f"نوع منصة اللقاء للمورد رقم {idx + 1} غير مدعوم.",
+                        status.HTTP_400_BAD_REQUEST,
+                    )
+                try:
+                    validate_https_url(res_url)
+                except DjangoValidationError:
+                    return error_response(
+                        "INVALID_URL",
+                        f"رابط المورد رقم {idx + 1} يجب أن يكون رابط HTTPS صالحاً.",
+                        status.HTTP_400_BAD_REQUEST,
+                    )
+                raw_id = item.get("id")
+                res_id = int(str(raw_id)) if raw_id is not None and str(raw_id).isdigit() else None
+                validated_resources.append((res_id, res_provider, res_title[:255], res_url[:2048]))
+
+        from django.db import transaction
+
+        with transaction.atomic():
+            group.save()
+            _sync_group_instructors(
+                group,
+                request.data.get("primaryInstructorId") if "primaryInstructorId" in request.data else None,
+                request.data.get("assistantLecturerIds") if "assistantLecturerIds" in request.data else None,
+                actor=request.user,
+            )
+            if validated_resources is not None:
+                from apps.groups.models import GroupResource
+
+                existing_by_id = {
+                    r.id: r for r in GroupResource.objects.select_for_update().filter(training_group=group)
+                }
+                kept_ids: set[int] = set()
+                for res_id, res_provider, res_title, res_url in validated_resources:
+                    if res_id is not None and res_id in existing_by_id:
+                        existing = existing_by_id[res_id]
+                        existing.provider = res_provider
+                        existing.title = res_title
+                        existing.meeting_url = res_url
+                        existing.save(update_fields=["provider", "title", "meeting_url"])
+                        kept_ids.add(res_id)
+                    else:
+                        created = GroupResource.objects.create(
+                            training_group=group,
+                            provider=res_provider,
+                            title=res_title,
+                            meeting_url=res_url,
+                        )
+                        kept_ids.add(created.id)
+                stale_ids = [rid for rid in existing_by_id if rid not in kept_ids]
+                if stale_ids:
+                    GroupResource.objects.filter(training_group=group, id__in=stale_ids).delete()
         return success_response(TrainingGroupSerializer(group).data)
 
     def delete(self, request: Request, group_id: int):
@@ -406,12 +492,16 @@ class GroupQrRegenerateView(APIView):
 
 
 class GroupQrJoinView(APIView):
-    """POST /api/groups/join-by-qr — Trainee submits QR join request."""
+    """POST /api/groups/join & /api/groups/join-by-qr — Trainee submits QR join request (BUG-008)."""
 
     permission_classes = [IsAuthenticated]
 
     def post(self, request: Request):
-        raw_token = str(request.data.get("token", "")).strip()
+        raw_token = str(
+            request.data.get("token")
+            or request.data.get("enrollmentCode")
+            or ""
+        ).strip()
         if not raw_token:
             return error_response("VALIDATION_ERROR", "رمز الانضمام مطلوب.", status.HTTP_400_BAD_REQUEST)
         try:
@@ -443,7 +533,19 @@ class GroupQrJoinView(APIView):
             },
             exclude_user_id=request.user.id,
         )
-        return success_response({"joinRequest": GroupJoinRequestSerializer(req).data}, status_code=status.HTTP_201_CREATED)
+        return success_response(
+            {
+                "joinRequest": GroupJoinRequestSerializer(req).data,
+                "isPendingApproval": True,
+                "message": "تم إرسال طلب الانضمام للمجموعة بنجاح وهو بانتظار موافقة المشرف.",
+                "group": {
+                    "id": str(req.training_group_id),
+                    "name": req.training_group.name,
+                },
+                "enrolledCourseCount": 0,
+            },
+            status_code=status.HTTP_201_CREATED,
+        )
 
 
 class GroupJoinRequestDecideView(APIView):
@@ -519,36 +621,39 @@ class GroupResourceCreateView(APIView):
 
 
 class MyGroupsView(APIView):
-    """GET /api/groups/my — Groups assigned to the authenticated user."""
+    """GET /api/groups/my — Active (non-archived) groups assigned to the authenticated user (BUG-019A)."""
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request: Request):
-        memberships = (
-            GroupMembership.objects.filter(user=request.user)
+        # Track 4: Strictly read-only GET (zero NotificationItem inserts on GET) + bulk counts.
+        from django.db.models import Count
+        from shared.db import chunked_unique_values
+
+        memberships = list(
+            GroupMembership.objects.filter(user=request.user, training_group__is_archived=False)
             .select_related("training_group")
-            .order_by("training_group_id")
+            .order_by("training_group_id", "id")
         )
         now = timezone.now()
-        from apps.communications.models import NotificationItem
+        group_ids = [m.training_group_id for m in memberships]
+        member_counts: dict[int, int] = {}
+        for gid_chunk in chunked_unique_values(group_ids):
+            for row in (
+                GroupMembership.objects.filter(training_group_id__in=gid_chunk)
+                .values("training_group_id")
+                .annotate(c=Count("id"))
+            ):
+                member_counts[row["training_group_id"]] = row["c"]
 
         items = []
         for m in memberships:
             g = m.training_group
-            expected_body = f"تمت إضافتك إلى المجموعة التدريبية: {g.name}"
-            if not NotificationItem.objects.filter(user=request.user, body=expected_body).exists():
-                NotificationItem.objects.create(
-                    user=request.user,
-                    title="تمت إضافتك إلى مجموعة تدريبية",
-                    body=expected_body,
-                    is_read=False,
-                    created_at=m.joined_at or now,
-                )
             active_cycle = (
                 GroupRenewalCycle.objects.filter(training_group=g, cycle_status="Active")
-                .order_by("-cycle_number")
+                .order_by("-cycle_number", "-id")
                 .first()
-                or GroupRenewalCycle.objects.filter(training_group=g).order_by("-cycle_number").first()
+                or GroupRenewalCycle.objects.filter(training_group=g).order_by("-cycle_number", "-id").first()
             )
             courses_list = []
             if active_cycle is not None:
@@ -599,7 +704,7 @@ class MyGroupsView(APIView):
                     "description": g.description or "",
                     "groupType": g.group_type,
                     "operationalStatus": op_status,
-                    "traineeCount": GroupMembership.objects.filter(training_group=g).count(),
+                    "traineeCount": member_counts.get(g.id, 0),
                     "startDateTime": active_cycle.start_datetime if active_cycle else None,
                     "deadlineDateTime": deadline,
                     "postDeadlinePolicy": "keep_no_cert",
@@ -937,27 +1042,48 @@ class AdminGroupMembersView(APIView):
         if not isinstance(trainee_ids, list):
             return error_response("VALIDATION_ERROR", "قائمة المتدربين مطلوبة.", status.HTTP_400_BAD_REQUEST)
 
+        from django.db import IntegrityError
+
         added = 0
         already = 0
         now = timezone.now()
         with transaction.atomic():
+            # Track 4: Lock parent TrainingGroup (WITH (ROWLOCK, UPDLOCK)) to serialize with renewals & QR approvals
+            group = TrainingGroup.objects.select_for_update().get(pk=group.pk)
+            active_cycle = (
+                GroupRenewalCycle.objects.filter(training_group=group, cycle_status="Active")
+                .order_by("-cycle_number", "-id")
+                .first()
+                or GroupRenewalCycle.objects.filter(training_group=group).order_by("-cycle_number", "-id").first()
+            )
+            cycle_courses = (
+                list(active_cycle.course_assignments.select_related("course"))
+                if active_cycle is not None
+                else []
+            )
+            from apps.communications.models import NotificationItem
+            from apps.learning.services.learning_service import LearningDomainError, enroll_user_in_course
+
             for raw_uid in trainee_ids:
                 if not str(raw_uid).strip().isdigit():
                     continue
                 target = get_visible_user_or_none(request.user, int(raw_uid))
                 if target is None:
                     continue
-                _, created = GroupMembership.objects.get_or_create(
-                    training_group=group,
-                    user=target,
-                    defaults={"joined_at": now},
-                )
+                created = False
+                try:
+                    with transaction.atomic():
+                        _, created = GroupMembership.objects.get_or_create(
+                            training_group=group,
+                            user=target,
+                            defaults={"joined_at": now},
+                        )
+                except IntegrityError:
+                    created = False
                 if created:
                     added += 1
                 else:
                     already += 1
-                from apps.communications.models import NotificationItem
-                from apps.learning.services.learning_service import LearningDomainError, enroll_user_in_course
 
                 expected_body = f"تمت إضافتك إلى المجموعة التدريبية: {group.name}"
                 if created or not NotificationItem.objects.filter(user=target, body=expected_body).exists():
@@ -968,14 +1094,8 @@ class AdminGroupMembersView(APIView):
                         is_read=False,
                         created_at=now,
                     )
-                active_cycle = (
-                    GroupRenewalCycle.objects.filter(training_group=group, cycle_status="Active")
-                    .order_by("-cycle_number")
-                    .first()
-                    or GroupRenewalCycle.objects.filter(training_group=group).order_by("-cycle_number").first()
-                )
                 if active_cycle is not None:
-                    for ca in active_cycle.course_assignments.select_related("course"):
+                    for ca in cycle_courses:
                         try:
                             enroll_user_in_course(
                                 actor=request.user,
@@ -1000,11 +1120,16 @@ class AdminGroupMembersView(APIView):
 
 
 class AdminGroupMemberDeleteView(APIView):
-    """DELETE /api/admin/groups/<group_id>/members/<user_id>."""
+    """DELETE /api/admin/groups/<group_id>/members/<user_id> — D-07 member removal & grant reconciliation (BUG-014)."""
 
     permission_classes = [IsAuthenticated]
 
     def delete(self, request: Request, group_id: int, user_id: int):
+        from django.db import transaction
+
+        from apps.learning.models import EnrollmentSourceGrant
+        from apps.learning.services.learning_service import LearningDomainError, revoke_group_enrollment_grant
+
         group = TrainingGroup.objects.filter(pk=group_id).first()
         if group is None:
             return error_response("RESOURCE_NOT_FOUND", "المورد المطلوب غير موجود أو تم نقله.", status.HTTP_404_NOT_FOUND)
@@ -1012,10 +1137,61 @@ class AdminGroupMemberDeleteView(APIView):
             check_group_write_permission(request.user, group, "groups.manage_members")
         except GroupDomainError as exc:
             return error_response(exc.code, exc.message, exc.status_code)
-        deleted, _ = GroupMembership.objects.filter(training_group=group, user_id=user_id).delete()
-        if not deleted:
+
+        target_user = User.objects.filter(pk=user_id).first()
+        if target_user is None:
             return error_response("RESOURCE_NOT_FOUND", "العضو غير موجود في هذه المجموعة.", status.HTTP_404_NOT_FOUND)
-        return success_response({"success": True, "message": "تمت إزالة العضو من المجموعة."})
+
+        raw_remove_ids = request.data.get("removeCourseIds") if isinstance(request.data, dict) else None
+        has_explicit_remove_list = isinstance(raw_remove_ids, list)
+        remove_course_set = {str(cid) for cid in raw_remove_ids} if has_explicit_remove_list else set()
+        default_convert = bool(request.data.get("convertToSelfContinued", False)) if isinstance(request.data, dict) else False
+
+        revoked_courses: list[str] = []
+        converted_courses: list[str] = []
+
+        with transaction.atomic():
+            deleted, _ = GroupMembership.objects.filter(training_group=group, user=target_user).delete()
+            if not deleted:
+                return error_response("RESOURCE_NOT_FOUND", "العضو غير موجود في هذه المجموعة.", status.HTTP_404_NOT_FOUND)
+
+            group_grants = list(
+                EnrollmentSourceGrant.objects.select_related("enrollment__course")
+                .filter(enrollment__user=target_user, source_type="group", training_group=group)
+            )
+            processed_course_ids: set[int] = set()
+            for grant in group_grants:
+                course = grant.enrollment.course
+                if course.id in processed_course_ids:
+                    continue
+                processed_course_ids.add(course.id)
+                if has_explicit_remove_list:
+                    convert_to_self = str(course.id) not in remove_course_set
+                else:
+                    convert_to_self = default_convert
+                try:
+                    revoke_group_enrollment_grant(
+                        actor=request.user,
+                        user=target_user,
+                        course=course,
+                        training_group=group,
+                        convert_to_self_continued=convert_to_self,
+                    )
+                    if convert_to_self:
+                        converted_courses.append(str(course.id))
+                    else:
+                        revoked_courses.append(str(course.id))
+                except LearningDomainError:
+                    pass
+
+        return success_response(
+            {
+                "success": True,
+                "revokedCourseIds": revoked_courses,
+                "convertedCourseIds": converted_courses,
+                "message": "تمت إزالة العضو من المجموعة وتحديث صلاحيات مقرراته بنجاح.",
+            }
+        )
 
 
 class AdminGroupJoinRequestsView(APIView):
@@ -1146,8 +1322,29 @@ def _save_materials_manifest(group_id: int, data: dict) -> None:
         json.dump(data, fh, ensure_ascii=False, indent=2)
 
 
+def _filter_visible_materials_manifest(manifest: dict) -> dict:
+    """Server-side confidentiality filter stripping hidden folders/files (`isVisible=False`) for trainees (BUG-015)."""
+    visible_folders = []
+    for folder in manifest.get("folders", []):
+        if not isinstance(folder, dict) or folder.get("isVisible", True) is False:
+            continue
+        visible_files = [
+            f
+            for f in folder.get("files", [])
+            if isinstance(f, dict) and f.get("isVisible", True) is not False
+        ]
+        visible_folders.append({**folder, "files": visible_files})
+
+    visible_root_files = [
+        f
+        for f in manifest.get("rootFiles", [])
+        if isinstance(f, dict) and f.get("isVisible", True) is not False
+    ]
+    return {"folders": visible_folders, "rootFiles": visible_root_files}
+
+
 class AdminGroupMaterialsView(APIView):
-    """GET /api/admin/groups/<group_id>/materials."""
+    """GET /api/admin/groups/<group_id>/materials — Enforces server-side visibility filtering (BUG-015)."""
 
     permission_classes = [IsAuthenticated]
 
@@ -1157,7 +1354,10 @@ class AdminGroupMaterialsView(APIView):
             return error_response("RESOURCE_NOT_FOUND", "المورد المطلوب غير موجود أو تم نقله.", status.HTTP_404_NOT_FOUND)
         if not _can_view_group(request.user, group):
             return error_response("PERMISSION_DENIED", "ليس لديك صلاحية استعراض هذه المجموعة التدريبية.", status.HTTP_403_FORBIDDEN)
-        return success_response(_load_materials_manifest(group_id))
+        manifest = _load_materials_manifest(group_id)
+        if not _can_manage_or_monitor_group(request.user, group):
+            manifest = _filter_visible_materials_manifest(manifest)
+        return success_response(manifest)
 
 
 class AdminGroupMaterialFoldersView(APIView):
@@ -1614,7 +1814,7 @@ class AdminGroupCycleDetailView(APIView):
 
 
 class AdminGroupCheckAutoRenewalView(APIView):
-    """POST /api/admin/groups/<group_id>/check-auto-renewal."""
+    """POST /api/admin/groups/<group_id>/check-auto-renewal — Real renewal eligibility & execution (BUG-019B)."""
 
     permission_classes = [IsAuthenticated]
 
@@ -1624,7 +1824,39 @@ class AdminGroupCheckAutoRenewalView(APIView):
             return error_response("RESOURCE_NOT_FOUND", "المورد المطلوب غير موجود أو تم نقله.", status.HTTP_404_NOT_FOUND)
         if not _can_manage_or_monitor_group(request.user, group):
             return error_response("PERMISSION_DENIED", "ليس لديك صلاحية إدارة أو متابعة هذه المجموعة التدريبية.", status.HTTP_403_FORBIDDEN)
-        return success_response({"renewed": False, "group": TrainingGroupSerializer(group).data})
+
+        try:
+            check_group_write_permission(request.user, group, "groups.edit_config")
+        except GroupDomainError as exc:
+            return error_response(exc.code, exc.message, exc.status_code)
+
+        try:
+            cycle = renew_training_group(actor=request.user, group_id=group.id, is_automatic=True)
+            group.refresh_from_db()
+            return success_response(
+                {
+                    "renewed": True,
+                    "cycle": GroupRenewalCycleSerializer(cycle).data,
+                    "group": TrainingGroupSerializer(group).data,
+                }
+            )
+        except GroupDomainError as exc:
+            if exc.code in {
+                "EARLY_RENEWAL_PROHIBITED",
+                "AUTO_RENEWAL_DISABLED",
+                "RENEWAL_NOT_ELIGIBLE",
+                "GROUP_ARCHIVED",
+                "DEADLINE_REQUIRED",
+            }:
+                return success_response(
+                    {
+                        "renewed": False,
+                        "reasonCode": exc.code,
+                        "reason": exc.message,
+                        "group": TrainingGroupSerializer(group).data,
+                    }
+                )
+            return error_response(exc.code, exc.message, exc.status_code)
 
 
 class GroupJoinInfoView(APIView):

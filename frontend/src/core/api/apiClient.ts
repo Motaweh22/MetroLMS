@@ -65,6 +65,21 @@ export function isStaleEpochError(error: unknown): error is StaleEpochError {
   );
 }
 
+export interface ApprovalRequiredResponse {
+  approvalRequired: boolean;
+  message?: string;
+  requestId?: string;
+}
+
+export function isApprovalRequiredResponse(res: unknown): res is ApprovalRequiredResponse {
+  return (
+    typeof res === 'object' &&
+    res !== null &&
+    'approvalRequired' in res &&
+    Boolean((res as { approvalRequired?: unknown }).approvalRequired)
+  );
+}
+
 export interface RequestOptions extends RequestInit {
   params?: Record<string, string | number | boolean>;
 }

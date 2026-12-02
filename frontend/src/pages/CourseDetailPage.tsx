@@ -1,5 +1,6 @@
-import React from 'react';
-import { useParams, Link } from 'react-router-dom';
+import React, { useMemo } from 'react';
+import { useParams, useSearchParams, Link } from 'react-router-dom';
+import { getEffectiveRefresherChapters } from '@/core/courses/refresher';
 import { useCourseDetail } from '@/features/courses/hooks/useCourseDetail';
 import { useEnrollCourse } from '@/features/courses/hooks/useEnrollCourse';
 import { useAuth } from '@/features/auth';
@@ -17,6 +18,7 @@ import { ROLE_CANONICAL_LABELS_AR } from '@/core/permissions/types';
 
 export const CourseDetailPage: React.FC = () => {
   const { courseId } = useParams<{ courseId: string }>();
+  const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const { previewRole } = useRolePreview();
   const { course, isLoading, error, isNotFound, refetch } = useCourseDetail(courseId);
@@ -30,6 +32,29 @@ export const CourseDetailPage: React.FC = () => {
     error: enrollmentError,
     enroll,
   } = enrollmentResult;
+
+  // Refresher version is entered strictly via Group link (?version=refresher); never hijack Main course access
+  const isRefresherContext =
+    searchParams.get('version') === 'refresher' ||
+    searchParams.get('refresher') === 'true';
+
+  const effectiveCourse = useMemo(() => {
+    if (!course) return course;
+    if (isRefresherContext && course.refresherConfig?.enabled) {
+      return {
+        ...course,
+        chapters: getEffectiveRefresherChapters(course.chapters, course.refresherConfig),
+      };
+    }
+    return course;
+  }, [course, isRefresherContext]);
+
+  const learnLinkSearch = isRefresherContext
+    ? `?${new URLSearchParams({
+        ...(searchParams.get('groupId') ? { groupId: searchParams.get('groupId')! } : {}),
+        version: 'refresher',
+      }).toString()}`
+    : '';
 
   // Loading State
   if (isLoading) {
@@ -137,8 +162,41 @@ export const CourseDetailPage: React.FC = () => {
         </Link>
       </div>
 
+      {/* Distinctive Refresher Version Banner (Course Detail Page only) */}
+      {isRefresherContext && (
+        <div
+          className="bg-warning/10 border-2 border-warning/40 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs"
+          data-testid="course-detail-refresher-banner"
+        >
+          <div className="flex items-start sm:items-center gap-3">
+            <span className="w-10 h-10 rounded-xl bg-warning/20 text-warning-dark flex items-center justify-center shrink-0 border border-warning/30">
+              <Icon name="refresh" size="md" />
+            </span>
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Badge variant="warning" size="sm" className="font-bold">
+                  النسخة التذكيرية للمقرر
+                </Badge>
+                <span className="text-sm font-bold text-text-heading">
+                  أنت تستعرض الآن محتوى الدورة التذكيرية
+                </span>
+              </div>
+              <p className="text-xs text-text-muted leading-relaxed">
+                تعرض هذه الصفحة الدروس والمحتوى والتعليقات المخصصة للنسخة التذكيرية فقط بمعزل عن الدورة الأساسية.
+              </p>
+            </div>
+          </div>
+
+          <Link to={`/courses/${course.id}`} className="shrink-0" data-testid="btn-switch-to-main-course">
+            <Button variant="outline" size="sm" leftIcon="courses" className="font-bold border-primary/40 text-primary bg-surface hover:bg-primary/10">
+              الانتقال إلى الدورة الأساسية
+            </Button>
+          </Link>
+        </div>
+      )}
+
       {/* Main Course Hero Banner */}
-      <CourseHero course={course} enrollmentState={enrollmentResult} />
+      <CourseHero course={effectiveCourse || course} enrollmentState={enrollmentResult} />
 
       {/* Detailed Course Overview Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -215,7 +273,7 @@ export const CourseDetailPage: React.FC = () => {
           )}
 
           {/* Course Curriculum Accordion */}
-          <CourseCurriculum chapters={course.chapters} />
+          <CourseCurriculum chapters={(effectiveCourse || course).chapters} />
 
           {/* Course-Level External Resources */}
           {course.externalResources && course.externalResources.length > 0 && (
@@ -234,6 +292,7 @@ export const CourseDetailPage: React.FC = () => {
             courseTitle={course.title}
             commentsEnabled={course.commentsEnabled}
             isEnrolled={isEnrolled}
+            isRefresher={isRefresherContext}
             courseLecturerId={course.lecturerId ?? undefined}
             courseCoLecturers={course.coLecturers}
           />
@@ -351,7 +410,7 @@ export const CourseDetailPage: React.FC = () => {
                   مسجل في الدورة التدريبية
                 </Button>
 
-                <Link to={`/courses/${course.id}/learn`} className="block">
+                <Link to={`/courses/${course.id}/learn${learnLinkSearch}`} className="block">
                   <Button
                     variant="primary"
                     leftIcon="play"

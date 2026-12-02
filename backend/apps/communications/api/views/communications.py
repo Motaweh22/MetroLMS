@@ -24,22 +24,14 @@ class NotificationsListView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request: Request):
-        from django.utils import timezone
-        from apps.groups.models import GroupMembership
-
-        for m in GroupMembership.objects.filter(user=request.user).select_related("training_group"):
-            expected_body = f"تمت إضافتك إلى المجموعة التدريبية: {m.training_group.name}"
-            if not NotificationItem.objects.filter(user=request.user, body=expected_body).exists():
-                NotificationItem.objects.create(
-                    user=request.user,
-                    title="تمت إضافتك إلى مجموعة تدريبية",
-                    body=expected_body,
-                    is_read=False,
-                    created_at=m.joined_at or timezone.now(),
-                )
+        # Track 4: Strictly read-only GET — zero NotificationItem inserts or updates during GET.
+        from shared.db import chunked_unique_values, slice_optional_pagination
 
         qs = NotificationItem.objects.filter(user=request.user).order_by("-created_at", "-id")
-        notifications_list = list(qs)
+        unread_count = qs.filter(is_read=False).count()
+        if request.query_params.get("unreadOnly") == "true":
+            qs = qs.filter(is_read=False)
+        notifications_list, pagination_meta = slice_optional_pagination(qs, request, default_page_size=50, max_page_size=200)
         pending_review_course_ids: set[int] = set()
         pending_report_comment_ids: set[int] = set()
         for item in notifications_list:
@@ -62,26 +54,22 @@ class NotificationsListView(APIView):
         if pending_review_course_ids or pending_report_comment_ids:
             from apps.courses.models import CourseCommentReport, CourseReviewSubmission
 
-            still_pending_course_ids = (
-                set(
+            still_pending_course_ids: set[int] = set()
+            for cid_chunk in chunked_unique_values(pending_review_course_ids):
+                still_pending_course_ids.update(
                     CourseReviewSubmission.objects.filter(
-                        course_id__in=pending_review_course_ids,
+                        course_id__in=cid_chunk,
                         review_status="Pending",
                     ).values_list("course_id", flat=True)
                 )
-                if pending_review_course_ids
-                else set()
-            )
-            still_pending_comment_ids = (
-                set(
+            still_pending_comment_ids: set[int] = set()
+            for com_chunk in chunked_unique_values(pending_report_comment_ids):
+                still_pending_comment_ids.update(
                     CourseCommentReport.objects.filter(
-                        comment_id__in=pending_report_comment_ids,
+                        comment_id__in=com_chunk,
                         status="Pending",
                     ).values_list("comment_id", flat=True)
                 )
-                if pending_report_comment_ids
-                else set()
-            )
             for item in notifications_list:
                 meta = dict(item.metadata_json) if isinstance(item.metadata_json, dict) else {}
                 should_resolve_flag: str | None = None
@@ -101,24 +89,22 @@ class NotificationsListView(APIView):
                         should_resolve_flag = "commentReportResolved"
 
                 if should_resolve_flag:
+                    # Compute resolved presentation state in-memory without mutating DB on GET
                     meta["resolved"] = True
                     meta[should_resolve_flag] = True
                     item.action_required = False
                     item.target_url = None
                     item.metadata_json = meta
-                    item.save(update_fields=["action_required", "target_url", "metadata_json"])
 
-        unread_count = sum(1 for item in notifications_list if not item.is_read)
-        if request.query_params.get("unreadOnly") == "true":
-            notifications_list = [item for item in notifications_list if not item.is_read]
         items = [serialize_notification(n) for n in notifications_list]
-        return success_response(
-            {
-                "unreadCount": unread_count,
-                "totalCount": len(items),
-                "notifications": items,
-            }
-        )
+        payload = {
+            "unreadCount": unread_count,
+            "totalCount": pagination_meta["total"] if pagination_meta else len(items),
+            "notifications": items,
+        }
+        if pagination_meta is not None:
+            payload["pagination"] = pagination_meta
+        return success_response(payload)
 
 
 class NotificationMarkReadView(APIView):

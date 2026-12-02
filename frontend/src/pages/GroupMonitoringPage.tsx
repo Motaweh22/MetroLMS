@@ -3,6 +3,7 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useRolePreview } from '@/core/auth/useRolePreview';
 import { groupsApi } from '@/features/groups/services/groupsApi';
+import { isApprovalRequiredResponse } from '@/core/api/apiClient';
 import type {
   GroupMetrics,
   TraineeGroupMetrics,
@@ -276,11 +277,12 @@ export const GroupMonitoringPage: React.FC = () => {
     []
   );
 
+  const metricsGroupId = metrics?.group?.id;
   useEffect(() => {
-    if (!metrics?.group) return;
+    if (!metricsGroupId) return;
     setNotificationTemplate(getDefaultNotificationTemplate(groupTimeMode));
     setNotificationAudienceFilter(groupTimeMode === 'scheduled' ? 'all' : 'behind');
-  }, [metrics?.group?.id, groupTimeMode, getDefaultNotificationTemplate]);
+  }, [metricsGroupId, groupTimeMode, getDefaultNotificationTemplate]);
 
   const notificationTrainees = useMemo(() => {
     const list = metrics?.traineeMetricsList ?? [];
@@ -420,9 +422,9 @@ export const GroupMonitoringPage: React.FC = () => {
     setRequestsError(null);
     try {
       const res = await groupsApi.reviewJoinRequest(groupId, req.id, 'approved');
-      if ((res as any)?.approvalRequired) {
+      if (isApprovalRequiredResponse(res)) {
         setRequestsFeedback(
-          (res as any).message ||
+          res.message ||
             'تم إرسال قرار قبول طلب الانضمام للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
         );
         setTimeout(() => setRequestsFeedback(null), 5000);
@@ -460,9 +462,9 @@ export const GroupMonitoringPage: React.FC = () => {
       const rejectedName = rejectingRequest.userName;
       setRejectingRequest(null);
       setRejectNote('');
-      if ((res as any)?.approvalRequired) {
+      if (isApprovalRequiredResponse(res)) {
         setRequestsFeedback(
-          (res as any).message ||
+          res.message ||
             'تم إرسال قرار رفض طلب الانضمام للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
         );
         setTimeout(() => setRequestsFeedback(null), 5000);

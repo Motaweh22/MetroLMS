@@ -242,7 +242,7 @@ export const MyCoursesPage: React.FC = () => {
             const grad = THUMB_GRADIENTS[idx % THUMB_GRADIENTS.length];
             const initial = course.title ? course.title.trim()[0] : 'ك';
 
-            // Destination link: specific resume item or course learn root
+            // Destination link: specific resume item or course learn root (always opens Main course; Refresher is entered via Group)
             const learnLink = course.lastWatchedItemId
               ? `/courses/${course.id}/learn/${course.lastWatchedItemId}`
               : `/courses/${course.id}/learn`;
@@ -327,11 +327,16 @@ export const MyCoursesPage: React.FC = () => {
                       <div className="flex items-center justify-between text-xs text-text-muted">
                         <span className="font-medium">
                           نسبة الإنجاز
-                          {(course.progress as any)?.totalLessons > 0 && (
-                            <span className="text-[11px] text-text-muted/80 mr-1.5">
-                              ({(course.progress as any).completedLessons ?? 0} / {(course.progress as any).totalLessons} درس)
-                            </span>
-                          )}
+                          {(() => {
+                            const progressDetails = course.progress as
+                              | (typeof course.progress & { totalLessons?: number; completedLessons?: number })
+                              | undefined;
+                            return (progressDetails?.totalLessons ?? 0) > 0 ? (
+                              <span className="text-[11px] text-text-muted/80 mr-1.5">
+                                ({progressDetails?.completedLessons ?? 0} / {progressDetails?.totalLessons} درس)
+                              </span>
+                            ) : null;
+                          })()}
                         </span>
                         <span className="font-bold text-text-heading">{progressPercent}%</span>
                       </div>

@@ -12,6 +12,7 @@ import {
   validateCycleCourseAssignments,
 } from '@/core/domain/groups';
 import { groupsApi } from '../services/groupsApi';
+import { isApprovalRequiredResponse } from '@/core/api/apiClient';
 import { coursesApi } from '@/features/courses/services/coursesApi';
 import { StyledSelect } from '@/shared/ui/StyledSelect';
 import { Button } from '@/shared/ui/Button';
@@ -136,9 +137,9 @@ export const GroupCoursesTab: React.FC<GroupCoursesTabProps> = ({
       const updatedGroup = await groupsApi.updateGroup(group.id, {
         postDeadlinePolicy: newPolicy,
       });
-      if ((updatedGroup as any)?.approvalRequired) {
+      if (isApprovalRequiredResponse(updatedGroup)) {
         toast.info(
-          (updatedGroup as any).message ||
+          updatedGroup.message ||
             'تم إرسال طلب تعديل سياسة ما بعد الموعد للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
         );
         return;
@@ -306,10 +307,10 @@ export const GroupCoursesTab: React.FC<GroupCoursesTabProps> = ({
         courses: cycleCourses,
       });
 
-      if ((updatedCycle as any)?.approvalRequired) {
+      if (isApprovalRequiredResponse(updatedCycle)) {
         setIsDirty(false);
         toast.info(
-          (updatedCycle as any).message ||
+          updatedCycle.message ||
             'تم إرسال طلب تعيين المقررات للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
         );
         return;

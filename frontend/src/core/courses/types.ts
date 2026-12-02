@@ -12,6 +12,7 @@ export type CourseStatus =
   | 'live'
   | 'draft'
   | 'pending_admin'
+  | 'pending_review'
   | 'pending_owner'
   | 'hidden';
 
@@ -23,6 +24,7 @@ export type ContentItemType =
   | 'docx'
   | 'zip'
   | 'audio'
+  | 'quiz'
   | 'other';
 
 export type ItemDownloadPolicy =
@@ -87,6 +89,19 @@ export interface ChapterItem {
   durationSeconds?: number;
   description?: string;
   order?: number;
+  quiz?: {
+    passingScore: number;
+    questions: Array<{
+      id: string;
+      text?: string;
+      question?: string;
+      options?: string[];
+      points?: number;
+      correctIndex?: number;
+      correctOption?: string;
+      correctAnswer?: string | number;
+    }>;
+  };
 }
 
 export interface PublishedCourseVersionItem {
@@ -245,7 +260,7 @@ export interface Course {
   publishedBy?: string;
   versionNumber?: number;
   currentVersionNumber?: number;
-  sections?: any;
+  sections?: unknown;
   hasDraftChanges?: boolean;
   draftUpdatedAt?: string;
   draftVersion?: number;
@@ -464,7 +479,7 @@ export interface CourseAuditLogEntry {
   action: CourseAuditAction;
   actorId: string;
   actorName: string;
-  actorRole: 'admin' | 'lecturer';
+  actorRole: 'admin' | 'super_admin' | 'developer' | 'assistant_admin' | 'lecturer';
   timestamp: string; // ISO 8601
   summary: string;
   approvalNote?: string;
@@ -517,6 +532,7 @@ export interface SubmitCourseResponseDTO {
 
 export interface ReviewQueueItemDTO {
   id: string;
+  courseId?: string;
   title: string;
   thumbnail?: string;
   coverType?: 'image' | 'color' | 'default';
@@ -610,6 +626,7 @@ export interface CourseReviewDataResponseDTO {
 
 export interface LecturerSubmissionItemDTO {
   id: string;
+  courseId?: string;
   title: string;
   thumbnail?: string;
   coverType?: 'image' | 'color' | 'default';

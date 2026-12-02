@@ -162,10 +162,8 @@ export interface DeveloperRouteGuardProps {
 }
 
 // Re-export RolePreviewProvider for convenient centralized router-level imports
-// eslint-disable-next-line react-refresh/only-export-components
 export { RolePreviewProvider } from '@/core/auth/RolePreviewContext';
 
-// eslint-disable-next-line react-refresh/only-export-components
 export const DeveloperRouteGuard: React.FC<DeveloperRouteGuardProps> = ({
   children,
   redirectUnauthenticated = false,

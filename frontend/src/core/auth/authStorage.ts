@@ -157,25 +157,31 @@ const PROHIBITED_SNAPSHOT_CREDENTIAL_KEYS = [
   'authorization',
 ] as const;
 
-const VALID_SYNTHETIC_PERSONA_IDS = [
-  'USR_TEST_SUPER_001',
-  'USR_TEST_ADMIN_001',
-  'USR_TEST_AST_001',
-  'USR_TEST_LEC_001',
-  'USR_TEST_TRN_001',
-] as const;
+const VALID_SYNTHETIC_PERSONA_IDS = import.meta.env.DEV
+  ? ([
+      'USR_TEST_SUPER_001',
+      'USR_TEST_ADMIN_001',
+      'USR_TEST_AST_001',
+      'USR_TEST_LEC_001',
+      'USR_TEST_TRN_001',
+    ] as const)
+  : ([] as const);
+
+const DEV_CANONICAL_DEVELOPER_ID = import.meta.env.DEV ? 'USR_DEV_001' : '';
 
 /**
  * Validates whether an input object (either a RuntimeDeveloperOriginSession input or a
  * PersistedDeveloperOriginSnapshot) satisfies structural and canonical identity invariants.
  *
- * Note: If `developerToken` is present on a runtime input passed to `saveDeveloperOriginSession()`,
- * it must be a non-empty string (preserving P5-T18-3 input validation), and is then stripped by
- * `sanitizeToPersistedDeveloperOriginSnapshot()` before persistence.
+ * Strictly development-only (returns false in production builds so no browser storage
+ * snapshot can ever represent or restore a Developer identity in production).
  */
 export function isValidDeveloperOriginSession(
   origin: unknown
 ): origin is PersistedDeveloperOriginSnapshot {
+  if (!import.meta.env.DEV) {
+    return false;
+  }
   if (!origin || typeof origin !== 'object') {
     return false;
   }
@@ -189,7 +195,7 @@ export function isValidDeveloperOriginSession(
   if (!snap.developerUser || typeof snap.developerUser !== 'object') {
     return false;
   }
-  if (snap.developerUser.id !== 'USR_DEV_001' || snap.developerUser.role !== 'developer') {
+  if (snap.developerUser.id !== DEV_CANONICAL_DEVELOPER_ID || snap.developerUser.role !== 'developer') {
     return false;
   }
   if (
@@ -273,6 +279,9 @@ export function sanitizeToPersistedDeveloperOriginSnapshot(
   origin: unknown,
   forcedState?: 'active_origin' | 'inert'
 ): PersistedDeveloperOriginSnapshot | null {
+  if (!import.meta.env.DEV) {
+    return null;
+  }
   if (!isValidDeveloperOriginSession(origin)) {
     return null;
   }
@@ -281,7 +290,7 @@ export function sanitizeToPersistedDeveloperOriginSnapshot(
     forcedState ?? (raw.snapshotState === 'inert' ? 'inert' : 'active_origin');
 
   const sanitizedUser: SanitizedDeveloperUserMetadata = {
-    id: 'USR_DEV_001',
+    id: DEV_CANONICAL_DEVELOPER_ID as 'USR_DEV_001',
     email: String(raw.developerUser.email),
     name: String(raw.developerUser.name),
     role: 'developer',
@@ -651,10 +660,10 @@ export function createAuthStorage(storageProvider?: Storage | null): AuthStorage
       return emptyDescriptor;
     }
 
-    let session: any = parsedFromMemory;
+    let session: { user?: { id?: unknown; role?: unknown }; token?: unknown; expiresAt?: unknown } | null = parsedFromMemory;
     if (!session) {
       try {
-        session = JSON.parse(raw);
+        session = JSON.parse(raw) as { user?: { id?: unknown; role?: unknown }; token?: unknown; expiresAt?: unknown };
       } catch {
         return {
           ...emptyDescriptor,
@@ -684,7 +693,7 @@ export function createAuthStorage(storageProvider?: Storage | null): AuthStorage
     let tokenTimestamp: number | null = null;
     let isTokenFormatValid = false;
 
-    if (typeof session.token === 'string' && session.token.trim() !== '') {
+    if (import.meta.env.DEV && typeof session.token === 'string' && session.token.trim() !== '') {
       const match = session.token.match(/^mock_jwt_([A-Za-z0-9_]+)_(\d{13})$/);
       if (match) {
         tokenSubject = match[1];
@@ -727,8 +736,11 @@ export function createAuthStorage(storageProvider?: Storage | null): AuthStorage
     origin: unknown,
     reason: 'DEVELOPER_SNAPSHOT_EXPIRED' | 'CORRUPTED_SNAPSHOT_STRUCTURE'
   ): void {
+    if (!import.meta.env.DEV) {
+      return;
+    }
     try {
-      const snap = (origin && typeof origin === 'object') ? (origin as any) : {};
+      const snap = (origin && typeof origin === 'object') ? (origin as Record<string, unknown>) : {};
       const rawSavedAt = snap.savedAt;
       const parsedSavedAt =
         typeof rawSavedAt === 'string'
@@ -739,7 +751,7 @@ export function createAuthStorage(storageProvider?: Storage | null): AuthStorage
 
       const sanitized: SanitizedQuarantinedOriginSnapshot = {
         schemaVersion: '1.0',
-        developerId: 'USR_DEV_001',
+        developerId: DEV_CANONICAL_DEVELOPER_ID as 'USR_DEV_001',
         personaId: typeof snap.personaId === 'string' ? snap.personaId : 'UNKNOWN',
         savedAt: Number.isFinite(parsedSavedAt) ? parsedSavedAt : Date.now(),
         developerExpiresAt:

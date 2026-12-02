@@ -45,6 +45,9 @@ class EnrollmentSerializer(serializers.ModelSerializer):
         fields = ["id", "userId", "userName", "userEmail", "courseId", "enrolledAt", "hasActiveAccess", "sourceGrants"]
 
     def get_hasActiveAccess(self, obj: Enrollment) -> bool:
+        prefetched = getattr(obj, "_prefetched_objects_cache", None)
+        if prefetched is not None and "source_grants" in prefetched:
+            return len(prefetched["source_grants"]) > 0
         return obj.source_grants.exists()
 
 

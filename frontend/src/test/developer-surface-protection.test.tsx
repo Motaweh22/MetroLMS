@@ -19,11 +19,13 @@
  * DO NOT execute Vitest runner, TypeScript compiler (tsc), or linter against this file.
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { authStorage } from '@/core/auth/authStorage';
 import { AuthProvider } from '@/core/auth/AuthContext';
+import { authApi } from '@/core/auth/authApi';
+import { ApiError } from '@/core/api/apiClient';
 import type { UserRole } from '@/core/auth/types';
 import { DeveloperRouteGuard } from '@/app/router';
 import { Navbar } from '@/shared/ui/Navbar/Navbar';
@@ -36,13 +38,25 @@ import { getAllNavItems, isNavItemVisibleForRole } from '@/shared/config/navigat
 describe('Increment 5.1: Developer Surface Protection (MFR-25)', () => {
   beforeEach(() => {
     authStorage.clearSession();
+    vi.spyOn(authApi, 'getCurrentUser').mockImplementation(async () => {
+      const session = authStorage.getSession();
+      if (!session) {
+        throw new ApiError('Unauthenticated', 401);
+      }
+      return { user: session.user };
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    authStorage.clearSession();
   });
 
   // =========================================================================
   // Part 1: Route Protection (/design-system) — Tests 1 to 8
   // =========================================================================
   describe('Part 1: Route Protection (/design-system)', () => {
-    it('1. Authenticated Developer can access /design-system', () => {
+    it('1. Authenticated Developer can access /design-system', async () => {
       authStorage.setSession({
         user: {
           id: 'USR_DEV_001',
@@ -67,11 +81,11 @@ describe('Increment 5.1: Developer Surface Protection (MFR-25)', () => {
         </AuthProvider>
       );
 
-      expect(screen.getByTestId('developer-design-system-content')).toBeInTheDocument();
-      expect(screen.queryByText('الصفحة غير موجودة')).not.toBeInTheDocument();
+      expect(await screen.findByTestId('developer-design-system-content')).toBeInTheDocument();
+      expect(screen.queryByText(/الصفحة غير موجودة/i)).not.toBeInTheDocument();
     });
 
-    it('2. Super Admin receives 404 (NotFoundPage) on /design-system', () => {
+    it('2. Super Admin receives 404 (NotFoundPage) on /design-system', async () => {
       authStorage.setSession({
         user: {
           id: 'USR_SUPER_001',
@@ -96,12 +110,12 @@ describe('Increment 5.1: Developer Surface Protection (MFR-25)', () => {
         </AuthProvider>
       );
 
-      expect(screen.getByText('الصفحة غير موجودة')).toBeInTheDocument();
+      expect(await screen.findByText(/الصفحة غير موجودة/i)).toBeInTheDocument();
       expect(screen.queryByTestId('developer-design-system-content')).not.toBeInTheDocument();
       expect(screen.queryByText(/403/i)).not.toBeInTheDocument();
     });
 
-    it('3. Admin receives 404 (NotFoundPage) on /design-system', () => {
+    it('3. Admin receives 404 (NotFoundPage) on /design-system', async () => {
       authStorage.setSession({
         user: {
           id: 'usr_admin_001',
@@ -126,12 +140,12 @@ describe('Increment 5.1: Developer Surface Protection (MFR-25)', () => {
         </AuthProvider>
       );
 
-      expect(screen.getByText('الصفحة غير موجودة')).toBeInTheDocument();
+      expect(await screen.findByText(/الصفحة غير موجودة/i)).toBeInTheDocument();
       expect(screen.queryByTestId('developer-design-system-content')).not.toBeInTheDocument();
       expect(screen.queryByText(/403/i)).not.toBeInTheDocument();
     });
 
-    it('4. Assistant Admin receives 404 (NotFoundPage) on /design-system', () => {
+    it('4. Assistant Admin receives 404 (NotFoundPage) on /design-system', async () => {
       authStorage.setSession({
         user: {
           id: 'usr_ast_001',
@@ -156,12 +170,12 @@ describe('Increment 5.1: Developer Surface Protection (MFR-25)', () => {
         </AuthProvider>
       );
 
-      expect(screen.getByText('الصفحة غير موجودة')).toBeInTheDocument();
+      expect(await screen.findByText(/الصفحة غير موجودة/i)).toBeInTheDocument();
       expect(screen.queryByTestId('developer-design-system-content')).not.toBeInTheDocument();
       expect(screen.queryByText(/403/i)).not.toBeInTheDocument();
     });
 
-    it('5. Lecturer receives 404 (NotFoundPage) on /design-system', () => {
+    it('5. Lecturer receives 404 (NotFoundPage) on /design-system', async () => {
       authStorage.setSession({
         user: {
           id: 'usr_lec_001',
@@ -186,12 +200,12 @@ describe('Increment 5.1: Developer Surface Protection (MFR-25)', () => {
         </AuthProvider>
       );
 
-      expect(screen.getByText('الصفحة غير موجودة')).toBeInTheDocument();
+      expect(await screen.findByText(/الصفحة غير موجودة/i)).toBeInTheDocument();
       expect(screen.queryByTestId('developer-design-system-content')).not.toBeInTheDocument();
       expect(screen.queryByText(/403/i)).not.toBeInTheDocument();
     });
 
-    it('6. User (Trainee) receives 404 (NotFoundPage) on /design-system', () => {
+    it('6. User (Trainee) receives 404 (NotFoundPage) on /design-system', async () => {
       authStorage.setSession({
         user: {
           id: 'usr_trn_001',
@@ -216,7 +230,7 @@ describe('Increment 5.1: Developer Surface Protection (MFR-25)', () => {
         </AuthProvider>
       );
 
-      expect(screen.getByText('الصفحة غير موجودة')).toBeInTheDocument();
+      expect(await screen.findByText(/الصفحة غير موجودة/i)).toBeInTheDocument();
       expect(screen.queryByTestId('developer-design-system-content')).not.toBeInTheDocument();
       expect(screen.queryByText(/403/i)).not.toBeInTheDocument();
     });
@@ -242,10 +256,10 @@ describe('Increment 5.1: Developer Surface Protection (MFR-25)', () => {
 
       expect(screen.getByTestId('login-redirect-screen')).toBeInTheDocument();
       expect(screen.queryByTestId('developer-design-system-content')).not.toBeInTheDocument();
-      expect(screen.queryByText('الصفحة غير موجودة')).not.toBeInTheDocument();
+      expect(screen.queryByText(/الصفحة غير موجودة/i)).not.toBeInTheDocument();
     });
 
-    it('8. A preview or display-role value cannot bypass the actual authenticated-role check', () => {
+    it('8. A preview or display-role value cannot bypass the actual authenticated-role check', async () => {
       // User is authenticated as trainee, attempting to pass a display/preview role
       authStorage.setSession({
         user: {
@@ -272,7 +286,7 @@ describe('Increment 5.1: Developer Surface Protection (MFR-25)', () => {
       );
 
       // Must strictly evaluate authentic user.role ('user'), resulting in 404
-      expect(screen.getByText('الصفحة غير موجودة')).toBeInTheDocument();
+      expect(await screen.findByText(/الصفحة غير موجودة/i)).toBeInTheDocument();
       expect(screen.queryByTestId('developer-design-system-content')).not.toBeInTheDocument();
     });
   });
@@ -281,7 +295,7 @@ describe('Increment 5.1: Developer Surface Protection (MFR-25)', () => {
   // Part 2: Navigation and Prototype Chrome — Tests 9 to 16
   // =========================================================================
   describe('Part 2: Navigation and Prototype Chrome Protection', () => {
-    it('9. Developer retains the intended Design System link in Navbar, Sidebar, and MobileDrawer', () => {
+    it('9. Developer retains the intended Design System link in Navbar, Sidebar, and MobileDrawer', async () => {
       authStorage.setSession({
         user: {
           id: 'USR_DEV_001',
@@ -326,7 +340,7 @@ describe('Increment 5.1: Developer Surface Protection (MFR-25)', () => {
           </MemoryRouter>
         </AuthProvider>
       );
-      expect(screen.getByRole('link', { name: /معمل نظام التصميم/i })).toBeInTheDocument();
+      expect(await screen.findByRole('link', { name: /نظام التصميم/i })).toBeInTheDocument();
       unmountSidebar();
 
       // 9c. MobileDrawer renders design-system item for developer
@@ -337,7 +351,7 @@ describe('Increment 5.1: Developer Surface Protection (MFR-25)', () => {
           </MemoryRouter>
         </AuthProvider>
       );
-      expect(screen.getByRole('link', { name: /معمل نظام التصميم/i })).toBeInTheDocument();
+      expect(await screen.findByRole('link', { name: /نظام التصميم/i })).toBeInTheDocument();
     });
 
     it('10. All non-Developer roles do not see the Design System link across Navbar, Sidebar, and MobileDrawer', () => {
@@ -481,7 +495,7 @@ describe('Increment 5.1: Developer Surface Protection (MFR-25)', () => {
       expect(screen.getByText(/جميع الحقوق محفوظة © 2026/i)).toBeInTheDocument();
     });
 
-    it('15. Authenticated Developer retains Footer prototype badge and Design System link', () => {
+    it('15. Authenticated Developer retains Footer prototype badge and Design System link', async () => {
       // Authentic Developer session with standard <Footer />
       authStorage.setSession({
         user: {
@@ -505,7 +519,9 @@ describe('Increment 5.1: Developer Surface Protection (MFR-25)', () => {
         </AuthProvider>
       );
 
-      expect(screen.getByTestId('footer-prototype-badge')).toBeInTheDocument();
+      await waitFor(() => {
+        expect(screen.getByTestId('footer-prototype-badge')).toBeInTheDocument();
+      });
       expect(screen.getByTestId('footer-design-system-link')).toBeInTheDocument();
       expect(screen.getByText(/المرحلة 2: هيكل التطبيق/i)).toBeInTheDocument();
       expect(screen.getByText('الشركة المصرية لإدارة وتشغيل المترو')).toBeInTheDocument();

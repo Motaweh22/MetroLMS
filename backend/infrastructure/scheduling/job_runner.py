@@ -44,34 +44,48 @@ def run_scheduled_job_with_idempotency(
     )
 
     if not job.is_enabled:
-        existing = ScheduledJobRun.objects.filter(idempotency_key=idempotency_key).first()
-        if existing is not None:
-            return existing
-        return ScheduledJobRun.objects.create(
-            job=job,
-            idempotency_key=idempotency_key,
-            status="Skipped",
-            retry_count=0,
-            started_at=timezone.now(),
-            completed_at=timezone.now(),
-            details_json={"reason": "job_disabled"},
-        )
-
-    now = timezone.now()
-    run = ScheduledJobRun.objects.filter(idempotency_key=idempotency_key).first()
-    if run is not None:
-        if run.status in {"Succeeded", "Skipped", "Running"}:
-            return run
-        if run.status == "Failed":
-            if run.retry_count >= 2:
-                return run
-            run.retry_count += 1
-            run.status = "Running"
-            run.error_message = None
-            run.save(update_fields=["retry_count", "status", "error_message"])
-    else:
         try:
             with transaction.atomic():
+                existing = (
+                    ScheduledJobRun.objects.select_for_update()
+                    .filter(idempotency_key=idempotency_key)
+                    .first()
+                )
+                if existing is not None:
+                    return existing
+                return ScheduledJobRun.objects.create(
+                    job=job,
+                    idempotency_key=idempotency_key,
+                    status="Skipped",
+                    retry_count=0,
+                    started_at=timezone.now(),
+                    completed_at=timezone.now(),
+                    details_json={"reason": "job_disabled"},
+                )
+        except IntegrityError:
+            return ScheduledJobRun.objects.get(idempotency_key=idempotency_key)
+
+    now = timezone.now()
+    # Track 4: Atomic row-locked claim (SQL Server WITH (ROWLOCK, UPDLOCK)) prevents
+    # two concurrent workers from retrying the same Failed ScheduledJobRun simultaneously.
+    try:
+        with transaction.atomic():
+            run = (
+                ScheduledJobRun.objects.select_for_update()
+                .filter(idempotency_key=idempotency_key)
+                .first()
+            )
+            if run is not None:
+                if run.status in {"Succeeded", "Skipped", "Running"}:
+                    return run
+                if run.status == "Failed":
+                    if run.retry_count >= 2:
+                        return run
+                    run.retry_count += 1
+                    run.status = "Running"
+                    run.error_message = None
+                    run.save(update_fields=["retry_count", "status", "error_message"])
+            else:
                 run = ScheduledJobRun.objects.create(
                     job=job,
                     idempotency_key=idempotency_key,
@@ -79,9 +93,9 @@ def run_scheduled_job_with_idempotency(
                     retry_count=0,
                     started_at=now,
                 )
-        except IntegrityError:
-            # Concurrent worker created the run first
-            return ScheduledJobRun.objects.get(idempotency_key=idempotency_key)
+    except IntegrityError:
+        # Concurrent worker created the run first
+        return ScheduledJobRun.objects.get(idempotency_key=idempotency_key)
 
     try:
         result = fn()

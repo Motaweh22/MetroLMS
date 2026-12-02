@@ -22,7 +22,7 @@ import {
   CourseDiffViewerModal,
 } from '@/features/course-review';
 import { reviewApi } from '@/features/course-review/api/reviewApi';
-import { apiClient } from '@/core/api/apiClient';
+import { apiClient, isApprovalRequiredResponse } from '@/core/api/apiClient';
 import {
   saveCourseBuilderDraft,
   getCourseBuilderDraft,
@@ -233,9 +233,9 @@ export const CourseBuilderPage: React.FC = () => {
 
     try {
       const res = await builderApi.saveCourseDraft(courseId, course);
-      if ((res as any)?.approvalRequired) {
+      if (isApprovalRequiredResponse(res)) {
         toast.info(
-          (res as any).message ||
+          res.message ||
           'تم إرسال طلب حفظ تعديلات المقرر للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
         );
         return;
@@ -379,9 +379,9 @@ export const CourseBuilderPage: React.FC = () => {
     setErrorMessage(null);
     try {
       const res = await reviewApi.submitCourse(courseId);
-      if ((res as any)?.approvalRequired) {
+      if (isApprovalRequiredResponse(res)) {
         toast.info(
-          (res as any).message ||
+          res.message ||
           'تم إرسال طلب تقديم المقرر للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
         );
         return;

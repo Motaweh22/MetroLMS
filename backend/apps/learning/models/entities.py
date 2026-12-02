@@ -92,6 +92,7 @@ class CourseAttempt(models.Model):
         related_name="course_attempts",
     )
     is_sealed = models.BooleanField()
+    refresher_completed_item_ids_json = models.JSONField(default=list, blank=True)
 
     class Meta:
         db_table = "learning_courseattempt"

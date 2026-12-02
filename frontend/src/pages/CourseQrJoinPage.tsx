@@ -70,8 +70,9 @@ export const CourseQrJoinPage: React.FC = () => {
         toast.success('تم تسجيلك في المقرر بنجاح عبر رمز QR.');
       }
       navigate(`/courses/${encodeURIComponent(res.courseId)}`, { replace: true });
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'تعذر الدخول إلى المقرر عبر رمز QR.');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'تعذر الدخول إلى المقرر عبر رمز QR.';
+      setErrorMsg(msg || 'تعذر الدخول إلى المقرر عبر رمز QR.');
     } finally {
       setIsJoining(false);
     }

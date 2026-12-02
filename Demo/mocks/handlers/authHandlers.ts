@@ -48,7 +48,7 @@ export const authHandlers = [
         matchedTestPersona =
           Object.values(SYNTHETIC_TEST_PERSONA_REGISTRY).find(
             (p) =>
-              (p.credentials.email.toLowerCase() === trimmedIdentifier ||
+              (p.credentials.email?.toLowerCase() === trimmedIdentifier ||
                 p.username.toLowerCase() === trimmedIdentifier ||
                 p.id.toLowerCase() === trimmedIdentifier) &&
               p.credentials.password === password

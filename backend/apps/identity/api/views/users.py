@@ -303,21 +303,23 @@ class AdminUserListView(APIView):
         if status_filter:
             qs = qs.filter(status=status_filter)
 
-        user_list = list(qs)
+        from shared.db import chunked_in_queryset_list, slice_optional_pagination
+
+        user_list, pagination_meta = slice_optional_pagination(qs, request, default_page_size=50, max_page_size=200)
         user_ids = [u.id for u in user_list]
         dept_map: dict[int, str] = {}
-        for link in (
-            UserOrganizationalDepartment.objects.filter(user_id__in=user_ids)
-            .select_related("department")
-            .order_by("id")
+        for link in chunked_in_queryset_list(
+            UserOrganizationalDepartment.objects.select_related("department").order_by("id"),
+            "user_id",
+            user_ids,
         ):
             if link.user_id not in dept_map and link.department is not None:
                 dept_map[link.user_id] = link.department.name_ar
         job_map: dict[int, str] = {}
-        for jlink in (
-            UserJobTitle.objects.filter(user_id__in=user_ids)
-            .select_related("job_title", "department")
-            .order_by("id")
+        for jlink in chunked_in_queryset_list(
+            UserJobTitle.objects.select_related("job_title", "department").order_by("id"),
+            "user_id",
+            user_ids,
         ):
             if jlink.user_id not in job_map and jlink.job_title is not None:
                 job_map[jlink.user_id] = jlink.job_title.name_ar
@@ -332,6 +334,8 @@ class AdminUserListView(APIView):
             )
             for u in user_list
         ]
+        if pagination_meta is not None:
+            return success_response({"users": users, "pagination": pagination_meta})
         return success_response(users)
 
     def post(self, request: Request):
@@ -985,8 +989,32 @@ class AdminUserTranscriptView(APIView):
         )
         job_name = job_link.job_title.name_ar if job_link and job_link.job_title else ""
 
+        from apps.groups.models import GroupCourseAssignment, GroupMembership
         from apps.learning.models import CourseAttempt
         from apps.learning.services.learning_service import compute_course_progress
+
+        member_group_ids = list(
+            GroupMembership.objects.filter(user=target).values_list("training_group_id", flat=True)
+        )
+        reminder_assignments_by_course: dict[int, list[dict]] = {}
+        if member_group_ids:
+            rem_asgns = (
+                GroupCourseAssignment.objects.filter(
+                    group_renewal_cycle__training_group_id__in=member_group_ids,
+                    course_role="reminder",
+                )
+                .select_related("group_renewal_cycle", "group_renewal_cycle__training_group")
+                .order_by("-id")
+            )
+            for ra in rem_asgns:
+                grp = ra.group_renewal_cycle.training_group
+                reminder_assignments_by_course.setdefault(ra.course_id, []).append(
+                    {
+                        "groupId": str(grp.id),
+                        "groupName": grp.name,
+                        "cycleCode": ra.group_renewal_cycle.cycle_code,
+                    }
+                )
 
         enrollments = (
             Enrollment.objects.filter(user=target, source_grants__isnull=False)
@@ -995,9 +1023,12 @@ class AdminUserTranscriptView(APIView):
             .order_by("id")
         )
         courses = []
+        reminder_courses_summary = []
         total_attempts = 0
         completed_attempts = 0
         completed_courses = 0
+        reminder_courses_count = 0
+        completed_reminder_courses_count = 0
         progress_sum = 0
 
         for e in enrollments:
@@ -1027,13 +1058,31 @@ class AdminUserTranscriptView(APIView):
                 completed_courses += 1
             progress_sum += best_pct
             c_status = "completed" if best_pct >= 100 else ("in_progress" if best_pct > 0 else "not_started")
+            rem_groups = reminder_assignments_by_course.get(e.course_id, [])
+            is_reminder = e.course.course_type == "reminder" or len(rem_groups) > 0
+            if is_reminder:
+                reminder_courses_count += 1
+                if best_pct >= 100:
+                    completed_reminder_courses_count += 1
+                reminder_courses_summary.append(
+                    {
+                        "courseId": str(e.course_id),
+                        "courseTitle": e.course.title,
+                        "groupName": rem_groups[0]["groupName"] if rem_groups else None,
+                        "cycleCode": rem_groups[0]["cycleCode"] if rem_groups else None,
+                        "progressPercent": best_pct,
+                        "status": c_status,
+                    }
+                )
             courses.append(
                 {
                     "courseId": str(e.course_id),
                     "courseTitle": e.course.title,
                     "title": e.course.title,
                     "description": e.course.description or "",
-                    "level": "تذكيرية" if e.course.course_type == "reminder" else "مبتدئ",
+                    "level": "تذكيرية" if is_reminder else "مبتدئ",
+                    "courseRole": "reminder" if is_reminder else "core",
+                    "reminderGroups": rem_groups,
                     "progressPercent": best_pct,
                     "status": c_status,
                     "enrolledAt": e.enrolled_at.isoformat() if e.enrolled_at else "",
@@ -1096,6 +1145,9 @@ class AdminUserTranscriptView(APIView):
                     "completedCoursesCount": completed_courses,
                     "totalAttemptsCount": total_attempts,
                     "completedAttemptsCount": completed_attempts,
+                    "reminderCoursesCount": reminder_courses_count,
+                    "completedReminderCoursesCount": completed_reminder_courses_count,
+                    "reminderCourses": reminder_courses_summary,
                 },
                 "courses": courses,
             }

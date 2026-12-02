@@ -12,6 +12,8 @@ import {
   registerMaterialBlob,
 } from '../utils/materialUtils';
 import { groupsApi } from '../services/groupsApi';
+import { isApprovalRequiredResponse } from '@/core/api/apiClient';
+import type { AddMaterialFileRequestDTO } from '@/core/groups/dtos';
 
 interface GroupUploadFilesModalProps {
   groupId: string;
@@ -137,11 +139,11 @@ export const GroupUploadFilesModal: React.FC<GroupUploadFilesModalProps> = ({
           isVisible: true,
           cycleId: folder.cycleId,
           ...(uploadedAssetId ? { mediaAssetId: uploadedAssetId } : {}),
-        } as any);
+        } as AddMaterialFileRequestDTO & { mediaAssetId?: string });
 
-        if ((res as any)?.approvalRequired) {
+        if (isApprovalRequiredResponse(res)) {
           toast.info(
-            (res as any).message ||
+            res.message ||
               'تم إرسال طلب رفع الملف للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
           );
           setStagedFiles([]);

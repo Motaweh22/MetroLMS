@@ -6,6 +6,7 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useRolePreview } from '@/core/auth/useRolePreview';
 import { groupsApi, type AdminEnrichedTrainingGroup } from '@/features/groups/services/groupsApi';
+import { isApprovalRequiredResponse } from '@/core/api/apiClient';
 import {
   GroupCoursesTab,
   GroupMembersTab,
@@ -19,7 +20,11 @@ import type {
   PostDeadlinePolicy,
   TrainingGroup,
 } from '@/core/groups/types';
-import type { CandidateLecturerDTO } from '@/core/groups/dtos';
+import type {
+  CandidateLecturerDTO,
+  CreateGroupRequestDTO,
+  UpdateGroupRequestDTO,
+} from '@/core/groups/dtos';
 import {
   calculateNextRenewalDateSafe,
   validateRenewalIntervalDays,
@@ -537,11 +542,11 @@ export const GroupEditorPage: React.FC = () => {
 
     try {
       if (isCreateMode && !loadedGroup) {
-        const created = await groupsApi.createGroup(payload as any);
-        if ((created as any)?.approvalRequired) {
+        const created = await groupsApi.createGroup(payload as unknown as CreateGroupRequestDTO);
+        if (isApprovalRequiredResponse(created)) {
           setIsDirty(false);
           toast.info(
-            (created as any).message ||
+            created.message ||
               'تم إرسال طلب إنشاء المجموعة للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
           );
           navigate('/approvals');
@@ -561,11 +566,11 @@ export const GroupEditorPage: React.FC = () => {
         if (hasNoDeadline && loadedGroup?.deadlineDateTime) {
           await groupsApi.removeGroupDeadline(targetId);
         }
-        const updated = await groupsApi.updateGroup(targetId, payload as any);
-        if ((updated as any)?.approvalRequired) {
+        const updated = await groupsApi.updateGroup(targetId, payload as unknown as UpdateGroupRequestDTO);
+        if (isApprovalRequiredResponse(updated)) {
           setIsDirty(false);
           toast.info(
-            (updated as any).message ||
+            updated.message ||
               'تم إرسال طلب تعديل إعدادات المجموعة للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
           );
           return;

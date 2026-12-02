@@ -127,11 +127,13 @@ describe('Increment 8 Additional Requirements: Unit & Integration Verification',
       // CRS001 chip should be visible
       expect(screen.getByTestId('prereq-course-chip-CRS001')).toBeInTheDocument();
 
-      // Select and add CRS002
+      // Select and add CRS002 via StyledSelect dropdown
       const select = screen.getByTestId('builder-prereq-select');
       const addBtn = screen.getByTestId('add-prereq-course-btn');
 
-      fireEvent.change(select, { target: { value: 'CRS002' } });
+      fireEvent.click(select);
+      const crs002Option = screen.getByRole('button', { name: /CRS002/ });
+      fireEvent.click(crs002Option);
       fireEvent.click(addBtn);
 
       expect(handleChange).toHaveBeenCalledWith(

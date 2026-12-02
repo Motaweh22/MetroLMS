@@ -159,6 +159,60 @@ class CourseCatalogDetailView(APIView):
         return success_response({"course": CourseSerializer(course, context={"request": request}).data})
 
 
+def _sync_course_whatsapp_contacts(course: Course, data: dict) -> None:
+    """Persist course-level WhatsApp contacts submitted from Course Builder / MetadataEditor."""
+    if "whatsappContacts" not in data:
+        return
+    raw_contacts = data.get("whatsappContacts")
+    if raw_contacts is None:
+        return
+    if not isinstance(raw_contacts, list):
+        raise CourseDomainError("VALIDATION_ERROR", "قائمة أرقام واتساب غير صالحة.", status_code=400)
+
+    import re as _re
+    from django.db import transaction
+    from apps.communications.models import WhatsAppContact
+    from apps.communications.services.communications_service import (
+        CommunicationsDomainError,
+        add_course_whatsapp_contact,
+    )
+
+    normalized_entries: list[tuple[str, str]] = []
+    for entry in raw_contacts:
+        if not isinstance(entry, dict):
+            continue
+        raw_phone = str(
+            entry.get("phoneE164") or entry.get("number") or entry.get("phone") or ""
+        ).strip()
+        if not raw_phone:
+            continue
+        cleaned = _re.sub(r"[\s\-\.\(\)]+", "", raw_phone)
+        if cleaned.startswith("00"):
+            cleaned = f"+{cleaned[2:]}"
+        elif cleaned.startswith("01") and len(cleaned) == 11 and cleaned.isdigit():
+            cleaned = f"+2{cleaned}"
+        elif cleaned.startswith("201") and len(cleaned) == 12 and cleaned.isdigit():
+            cleaned = f"+{cleaned}"
+        elif not cleaned.startswith("+") and cleaned.isdigit():
+            cleaned = f"+{cleaned}"
+
+        name = str(entry.get("name") or entry.get("label") or "").strip()
+        role = str(entry.get("role") or "").strip()
+        if name and role and role != name:
+            label = f"{name} | {role}"
+        else:
+            label = name or role or "دعم المقرر"
+        normalized_entries.append((cleaned, label[:120]))
+
+    with transaction.atomic():
+        WhatsAppContact.objects.filter(course=course).delete()
+        for phone_e164, label in normalized_entries:
+            try:
+                add_course_whatsapp_contact(course=course, phone_e164=phone_e164, label=label)
+            except CommunicationsDomainError as exc:
+                raise CourseDomainError(exc.code, exc.message, status_code=exc.status_code) from exc
+
+
 class LecturerCourseListView(APIView):
     """GET / POST /api/lecturer/courses."""
 
@@ -212,8 +266,12 @@ class LecturerCourseListView(APIView):
         except Exception:
             return error_response("VALIDATION_ERROR", "طلب غير صالح. يرجى مراجعة البيانات المدخلة.", status.HTTP_400_BAD_REQUEST)
 
-        _sync_course_audience(course, request.data)
-        return success_response({"course": CourseSerializer(course).data}, status_code=status.HTTP_201_CREATED)
+        try:
+            _sync_course_audience(course, request.data)
+            _sync_course_whatsapp_contacts(course, request.data)
+        except CourseDomainError as exc:
+            return error_response(exc.code, exc.message, exc.status_code)
+        return success_response({"course": CourseSerializer(course, context={"request": request}).data}, status_code=status.HTTP_201_CREATED)
 
 
 class LecturerCourseDetailView(APIView):
@@ -501,13 +559,14 @@ class LecturerCourseDraftView(APIView):
                     course.description = str(new_desc)
                 course.save(update_fields=["title", "description", "updated_at"])
             _sync_course_audience(course, request.data)
+            _sync_course_whatsapp_contacts(course, request.data)
         except CourseDomainError as exc:
             return error_response(exc.code, exc.message, exc.status_code)
         return success_response(
             {
                 "draftId": draft.id,
                 "titleSnapshot": draft.title_snapshot,
-                "course": CourseSerializer(course).data,
+                "course": CourseSerializer(course, context={"request": request}).data,
                 "isPublishedPreserved": course.lifecycle_status == "Published",
             }
         )
@@ -689,10 +748,14 @@ class CourseCommentListView(APIView):
             and not _is_course_staff(request.user, course)
         ):
             return error_response("PERMISSION_DENIED", "ليس لديك صلاحية استعراض تعليقات هذه الدورة.", status.HTTP_403_FORBIDDEN)
+        is_refresher = (
+            str(request.query_params.get("version") or "").strip().lower() == "refresher"
+            or str(request.query_params.get("refresher") or "").strip().lower() in {"true", "1"}
+        )
         comments = (
             CourseComment.objects.select_related("author_user", "course")
             .prefetch_related("reports__reporter_user")
-            .filter(course_id=course_id)
+            .filter(course_id=course_id, is_refresher=is_refresher)
             .order_by("id")
         )
         return success_response({"comments": CourseCommentSerializer(comments, many=True).data})
@@ -701,6 +764,12 @@ class CourseCommentListView(APIView):
         course = Course.objects.filter(pk=course_id).first()
         if course is None:
             return error_response("RESOURCE_NOT_FOUND", "المورد المطلوب غير موجود أو تم نقله.", status.HTTP_404_NOT_FOUND)
+        if not course.comments_enabled:
+            return error_response(
+                "COMMENTS_DISABLED",
+                "التعليقات معطلة حالياً على هذه الدورة.",
+                status.HTTP_403_FORBIDDEN,
+            )
         if request.user.role_id == "trainee" and not is_course_visible_to_trainee(request.user, course):
             return error_response("PERMISSION_DENIED", "ليس لديك صلاحية التعليق على هذه الدورة.", status.HTTP_403_FORBIDDEN)
         if (
@@ -710,8 +779,15 @@ class CourseCommentListView(APIView):
         ):
             return error_response("PERMISSION_DENIED", "ليس لديك صلاحية التعليق على هذه الدورة.", status.HTTP_403_FORBIDDEN)
         body = str(request.data.get("body") or request.data.get("text") or "")
+        is_refresher = (
+            str(request.data.get("version") or request.query_params.get("version") or "").strip().lower() == "refresher"
+            or bool(request.data.get("isRefresher"))
+        )
         try:
             comment = add_course_comment(author=request.user, course=course, body=body)
+            if is_refresher:
+                comment.is_refresher = True
+                comment.save(update_fields=["is_refresher"])
         except Exception:
             return error_response("VALIDATION_ERROR", "نص التعليق مطلوب.", status.HTTP_400_BAD_REQUEST)
 
@@ -968,19 +1044,38 @@ class AdminCommentDeleteView(APIView):
 
 
 class AdminCourseCommentsToggleView(APIView):
-    """POST / PUT / PATCH /api/admin/courses/<course_id>/comments-toggle."""
+    """POST / PUT / PATCH /api/admin/courses/<course_id>/comments-toggle (BUG-013)."""
 
     permission_classes = [IsAuthenticated, has_capability("comments.ignore_report")]
 
     def _toggle(self, request: Request, course_id: int):
+        from django.utils import timezone
+        from apps.governance.services.governance_service import record_audit_log
+
         course = Course.objects.filter(pk=course_id).first()
         if course is None:
             return error_response("RESOURCE_NOT_FOUND", "الدورة غير موجودة.", status.HTTP_404_NOT_FOUND)
         raw_enabled = request.data.get("commentsEnabled")
         if raw_enabled is None:
-            raw_enabled = request.data.get("enabled", True)
-        enabled = bool(raw_enabled)
-        return success_response({"courseId": str(course.id), "commentsEnabled": enabled})
+            raw_enabled = request.data.get("enabled")
+        if not isinstance(raw_enabled, bool):
+            return error_response(
+                "VALIDATION_ERROR",
+                "يجب تحديد قيمة منطقية صالحة لحقل commentsEnabled (true أو false).",
+                status.HTTP_400_BAD_REQUEST,
+            )
+        enabled = raw_enabled
+        course.comments_enabled = enabled
+        course.updated_at = timezone.now()
+        course.save(update_fields=["comments_enabled", "updated_at"])
+        record_audit_log(
+            action="course.comments_toggled",
+            actor=request.user,
+            target_entity_type="Course",
+            target_entity_id=str(course.id),
+            details_snapshot={"commentsEnabled": enabled},
+        )
+        return success_response({"courseId": str(course.id), "commentsEnabled": course.comments_enabled})
 
     def post(self, request: Request, course_id: int):
         return self._toggle(request, course_id)
@@ -1162,11 +1257,13 @@ class LecturerCourseGroupsView(APIView):
             return error_response("RESOURCE_NOT_FOUND", "المورد المطلوب غير موجود أو تم نقله.", status.HTTP_404_NOT_FOUND)
         if not _is_course_staff(request.user, course):
             return error_response("PERMISSION_DENIED", "ليس لديك صلاحية عرض مجموعات هذه الدورة.", status.HTTP_403_FORBIDDEN)
+        from django.db.models import Count
         from apps.groups.models import TrainingGroup
 
         groups = (
             TrainingGroup.objects.filter(renewal_cycles__course_assignments__course=course)
             .distinct()
+            .annotate(member_count=Count("memberships", distinct=True))
             .order_by("id")
         )
         items = [
@@ -1174,7 +1271,7 @@ class LecturerCourseGroupsView(APIView):
                 "id": str(g.id),
                 "name": g.name,
                 "status": "archived" if g.is_archived else "active",
-                "memberCount": g.memberships.count(),
+                "memberCount": g.member_count,
             }
             for g in groups
         ]
@@ -1192,7 +1289,23 @@ class LecturerCourseQrSettingsView(APIView):
             return error_response("RESOURCE_NOT_FOUND", "المورد المطلوب غير موجود أو تم نقله.", status.HTTP_404_NOT_FOUND)
         if not _is_course_staff(request.user, course):
             return error_response("PERMISSION_DENIED", "ليس لديك صلاحية إدارة رمز QR لهذه الدورة.", status.HTTP_403_FORBIDDEN)
-        qr = get_or_create_course_qr(course)
+        # Track 4: Strictly read-only GET — do not create CourseQrCode rows on read.
+        from apps.courses.models import CourseQrCode
+
+        qr = CourseQrCode.objects.filter(course=course).first()
+        if qr is None:
+            return success_response(
+                {
+                    "qrSettings": {
+                        "courseId": str(course.id),
+                        "isEnabled": False,
+                        "qrMode": "direct_enroll",
+                        "token": None,
+                        "expiresAt": None,
+                        "updatedAt": None,
+                    }
+                }
+            )
         return success_response({"qrSettings": _serialize_course_qr(qr)})
 
     def patch(self, request: Request, course_id: int):
@@ -1589,9 +1702,11 @@ class CourseArchiveZipDownloadView(APIView):
                     "تنزيل أرشيف الدورة المجمع غير مفعل لهذا المقرر.",
                     status.HTTP_403_FORBIDDEN,
                 )
+            # Track 4 (BUG-022A): Require active EnrollmentSourceGrant so revoked enrollments are rejected early (403)
             enrolled = Enrollment.objects.filter(
                 user=request.user,
                 course=course,
+                source_grants__isnull=False,
             ).exists()
             if not enrolled:
                 return error_response(
@@ -1657,10 +1772,20 @@ class CourseArchiveZipDownloadView(APIView):
         added_count = 0
         used_arcnames: set[str] = set()
 
+        from shared.db import chunked_in_queryset_list
+
+        lessons_by_mod: dict[int, list[LessonItem]] = {}
+        for l_item in chunked_in_queryset_list(
+            LessonItem.objects.order_by("sort_order", "id"),
+            "module_id",
+            [m.id for m in mods],
+        ):
+            lessons_by_mod.setdefault(l_item.module_id, []).append(l_item)
+
         with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for mod in mods:
                 safe_ch = _re.sub(r'[\\/:*?"<>|]+', "_", mod.title).strip() or f"Chapter_{mod.id}"
-                lessons = LessonItem.objects.filter(module=mod).order_by("sort_order", "id")
+                lessons = lessons_by_mod.get(mod.id, [])
                 for lesson in lessons:
                     dl_policy = getattr(lesson, "download_policy", "never") or "never"
                     if not is_staff_or_lecturer:

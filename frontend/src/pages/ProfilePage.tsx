@@ -320,7 +320,7 @@ export const ProfilePage: React.FC = () => {
               <span>إحصائيات التدريب والنشاط التعليمي</span>
             </h3>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <Card variant="default" className="p-4 bg-surface text-center space-y-1">
                 <span className="text-xs text-text-muted font-medium">الكورسات المسجلة</span>
                 <p className="text-2xl font-black text-primary">
@@ -337,6 +337,20 @@ export const ProfilePage: React.FC = () => {
                 <span className="text-[11px] text-text-muted">تم إنجازها بنجاح 100%</span>
               </Card>
 
+              <Card
+                variant="default"
+                className="p-4 bg-surface border-warning/35 text-center space-y-1"
+                data-testid="profile-reminder-courses-card"
+              >
+                <span className="text-xs text-text-muted font-medium">الدورات التذكيرية</span>
+                <p className="text-2xl font-black text-warning-dark">
+                  {profileData.overview?.reminderCoursesCount ?? 0}
+                </p>
+                <span className="text-[11px] text-text-muted">
+                  مكتمل: {profileData.overview?.completedReminderCoursesCount ?? 0} دورة تذكيرية
+                </span>
+              </Card>
+
               <Card variant="default" className="p-4 bg-surface text-center space-y-1">
                 <span className="text-xs text-text-muted font-medium">ساعات التدريب الإجمالية</span>
                 <p className="text-2xl font-black text-warning-dark">
@@ -345,6 +359,38 @@ export const ProfilePage: React.FC = () => {
                 <span className="text-[11px] text-text-muted">ساعة تدريب ميداني ورقمي</span>
               </Card>
             </div>
+
+            {profileData.overview?.reminderCourses && profileData.overview.reminderCourses.length > 0 && (
+              <div
+                className="bg-warning/5 border border-warning/30 rounded-xl p-4 space-y-2.5"
+                data-testid="profile-reminder-courses-list"
+              >
+                <span className="text-xs font-bold text-text-heading flex items-center gap-1.5">
+                  <Icon name="refresh" size="sm" className="text-warning-dark" />
+                  المقررات التي حصلت فيها على دورات تذكيرية ({profileData.overview.reminderCourses.length}):
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {profileData.overview.reminderCourses.map((rc) => (
+                    <span
+                      key={`${rc.id}-${rc.groupId || ''}`}
+                      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface border border-warning/30 text-xs shadow-2xs"
+                    >
+                      <span className="font-bold text-text-heading">{rc.title}</span>
+                      {rc.groupName && (
+                        <span className="text-[11px] text-text-muted">({rc.groupName})</span>
+                      )}
+                      <span
+                        className={`text-[11px] font-bold ${
+                          rc.isCompleted ? 'text-success' : 'text-warning-dark'
+                        }`}
+                      >
+                        {rc.progressPercentage}%
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {profileData.overview && (

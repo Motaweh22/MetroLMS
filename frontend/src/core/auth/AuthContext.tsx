@@ -738,7 +738,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (err instanceof ApiError && (err.status === 401 || err.status === 403 || err.status === 404)) {
           // Authoritative session invalidation (401, 403, 404)
           // Advance session epoch if invalidating an existing session to cancel stale in-flight responses
-          if (requestToken || user) {
+          if (requestToken || userRef.current) {
             advanceSessionEpoch();
           }
           authStorage.clearSession();
@@ -938,6 +938,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
    * Unrestricted session switching without origin preservation is strictly prohibited.
    */
   const switchDemoUser = useCallback(async (_role: UserRole): Promise<void> => {
+    void _role;
     console.warn(
       '[DEPRECATED] switchDemoUser is decommissioned per Decision D-10 / MFR-40. ' +
       'Use launchIsolatedTestSession(personaId) for controlled role testing.'

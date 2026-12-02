@@ -9,6 +9,7 @@ import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { useToast } from '@/shared/ui/Toast';
 import { Tooltip } from '@/shared/ui/Tooltip';
 import { reviewApi } from '../api/reviewApi';
+import { isApprovalRequiredResponse } from '@/core/api/apiClient';
 import type {
   Course,
   StagedAdminEditsRecord,
@@ -150,9 +151,9 @@ export const DecisionModal: React.FC<DecisionModalProps> = ({
 
       const result = await reviewApi.executeReviewDecision(course.id, payload);
 
-      if ((result as any)?.approvalRequired) {
+      if (isApprovalRequiredResponse(result)) {
         toast.info(
-          (result as any).message ||
+          result.message ||
             'تم إرسال قرار مراجعة المقرر للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
         );
         navigate('/approvals');

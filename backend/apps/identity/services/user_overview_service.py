@@ -4,14 +4,38 @@ from __future__ import annotations
 from django.db.models import Q
 
 from apps.courses.models import Course
-from apps.groups.models import GroupAssistantAssignment, GroupMembership, TrainingGroup
+from apps.groups.models import GroupAssistantAssignment, GroupCourseAssignment, GroupMembership, TrainingGroup
 from apps.identity.models import User
 from apps.learning.models import CourseAttempt, Enrollment
 from apps.learning.services.learning_service import compute_course_progress
 
 
 def get_user_courses_and_groups_overview(target_user: User) -> dict:
-    """Return enrolled courses, assigned/created courses, supervised groups (with cycle count), and member groups."""
+    """Return enrolled courses, assigned/created courses, supervised groups (with cycle count), member groups, and reminder courses."""
+    # 0. Reminder / Refresher course assignments via user's training groups
+    member_group_ids = list(
+        GroupMembership.objects.filter(user=target_user).values_list("training_group_id", flat=True)
+    )
+    reminder_asgns_by_course: dict[int, list[dict]] = {}
+    if member_group_ids:
+        rem_asgns = (
+            GroupCourseAssignment.objects.filter(
+                group_renewal_cycle__training_group_id__in=member_group_ids,
+                course_role="reminder",
+            )
+            .select_related("group_renewal_cycle", "group_renewal_cycle__training_group")
+            .order_by("-id")
+        )
+        for ra in rem_asgns:
+            grp = ra.group_renewal_cycle.training_group
+            reminder_asgns_by_course.setdefault(ra.course_id, []).append(
+                {
+                    "groupId": str(grp.id),
+                    "groupName": grp.name,
+                    "cycleCode": ra.group_renewal_cycle.cycle_code,
+                }
+            )
+
     # 1. Enrolled courses (active source_grants)
     enrollments = (
         Enrollment.objects.filter(user=target_user, source_grants__isnull=False)
@@ -21,6 +45,7 @@ def get_user_courses_and_groups_overview(target_user: User) -> dict:
         .order_by("-enrolled_at", "-id")
     )
     enrolled_courses = []
+    reminder_courses = []
     for enr in enrollments:
         course = enr.course
         sources = sorted({g.source_type for g in enr.source_grants.all()})
@@ -31,6 +56,24 @@ def get_user_courses_and_groups_overview(target_user: User) -> dict:
             prog = compute_course_progress(latest_attempt)
             progress_pct = int(prog.get("percentage", 0) or 0)
             is_completed = progress_pct >= 100
+        rem_groups = reminder_asgns_by_course.get(course.id, [])
+        is_reminder = course.course_type == "reminder" or len(rem_groups) > 0
+        if is_reminder:
+            rem_pct = progress_pct
+            if latest_attempt is not None:
+                rem_prog = compute_course_progress(latest_attempt, is_refresher=True)
+                rem_pct = int(rem_prog.get("percentage", 0) or 0)
+            reminder_courses.append(
+                {
+                    "id": str(course.id),
+                    "title": course.title,
+                    "groupId": rem_groups[0]["groupId"] if rem_groups else None,
+                    "groupName": rem_groups[0]["groupName"] if rem_groups else None,
+                    "cycleCode": rem_groups[0]["cycleCode"] if rem_groups else None,
+                    "progressPercentage": rem_pct,
+                    "isCompleted": rem_pct >= 100,
+                }
+            )
         enrolled_courses.append(
             {
                 "id": str(course.id),
@@ -38,6 +81,7 @@ def get_user_courses_and_groups_overview(target_user: User) -> dict:
                 "lifecycleStatus": course.lifecycle_status,
                 "accessMode": getattr(course, "access_mode", "targeted") or "targeted",
                 "sources": sources,
+                "courseRole": "reminder" if is_reminder else "core",
                 "enrolledAt": enr.enrolled_at.isoformat() if enr.enrolled_at else None,
                 "progressPercentage": progress_pct,
                 "isCompleted": is_completed,
@@ -130,4 +174,7 @@ def get_user_courses_and_groups_overview(target_user: User) -> dict:
         "assignedOrCreatedCourses": assigned_or_created_courses,
         "supervisedGroups": list(supervised_map.values()),
         "memberGroups": member_groups,
+        "reminderCourses": reminder_courses,
+        "reminderCoursesCount": len(reminder_courses),
+        "completedReminderCoursesCount": sum(1 for r in reminder_courses if r["isCompleted"]),
     }

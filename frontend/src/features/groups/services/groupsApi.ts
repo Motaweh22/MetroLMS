@@ -78,15 +78,20 @@ export const groupsApi = {
   },
 
   /**
-   * Join or request to join a group using a QR enrollment code
+   * Join or request to join a group using a QR enrollment token (BUG-008 canonical contract: `token`)
    */
   async joinGroupByQR(
     dto: JoinGroupQRRequestDTO,
     options?: RequestOptions
   ): Promise<JoinGroupQRResponseDTO> {
+    const token = dto.enrollmentCode.trim();
     return apiClient<JoinGroupQRResponseDTO>('/api/groups/join', {
       method: 'POST',
-      body: JSON.stringify(dto),
+      body: JSON.stringify({
+        token,
+        enrollmentCode: token,
+        ...(dto.note ? { note: dto.note } : {}),
+      }),
       ...options,
     });
   },

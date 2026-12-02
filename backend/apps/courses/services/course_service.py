@@ -117,6 +117,74 @@ def create_course(
     return course
 
 
+def _remap_refresher_config_ids(
+    raw_config: dict[str, Any] | None,
+    chapter_id_map: dict[str, str],
+    item_id_map: dict[str, str],
+) -> dict[str, Any] | None:
+    """Remap chapter/item IDs inside refresher_config_json after Module/LessonItem recreation."""
+    if not isinstance(raw_config, dict):
+        return raw_config
+    import copy
+
+    remapped = copy.deepcopy(raw_config)
+
+    raw_chapters = remapped.get("chapters")
+    if isinstance(raw_chapters, dict):
+        next_chapters: dict[str, Any] = {}
+        for old_cid, entry in raw_chapters.items():
+            new_cid = chapter_id_map.get(str(old_cid), str(old_cid))
+            if isinstance(entry, dict):
+                updated_entry = dict(entry)
+                updated_entry["chapterId"] = new_cid
+                next_chapters[new_cid] = updated_entry
+            else:
+                next_chapters[new_cid] = entry
+        remapped["chapters"] = next_chapters
+
+    raw_items = remapped.get("items")
+    if isinstance(raw_items, dict):
+        next_items: dict[str, Any] = {}
+        for old_iid, entry in raw_items.items():
+            new_iid = item_id_map.get(str(old_iid), str(old_iid))
+            if isinstance(entry, dict):
+                updated_entry = dict(entry)
+                updated_entry["itemId"] = new_iid
+                next_items[new_iid] = updated_entry
+            else:
+                next_items[new_iid] = entry
+        remapped["items"] = next_items
+
+    raw_ch_order = remapped.get("chapterOrder")
+    if isinstance(raw_ch_order, list):
+        remapped["chapterOrder"] = [
+            chapter_id_map.get(str(cid), str(cid)) for cid in raw_ch_order
+        ]
+
+    raw_extra_by_ch = remapped.get("extraItemsByChapter")
+    if isinstance(raw_extra_by_ch, dict):
+        next_extra_by_ch: dict[str, Any] = {}
+        for old_cid, items_list in raw_extra_by_ch.items():
+            new_cid = chapter_id_map.get(str(old_cid), str(old_cid))
+            next_extra_by_ch[new_cid] = items_list
+        remapped["extraItemsByChapter"] = next_extra_by_ch
+
+    raw_item_order = remapped.get("itemOrderByChapter")
+    if isinstance(raw_item_order, dict):
+        next_item_order: dict[str, Any] = {}
+        for old_cid, item_ids in raw_item_order.items():
+            new_cid = chapter_id_map.get(str(old_cid), str(old_cid))
+            if isinstance(item_ids, list):
+                next_item_order[new_cid] = [
+                    item_id_map.get(str(iid), str(iid)) for iid in item_ids
+                ]
+            else:
+                next_item_order[new_cid] = item_ids
+        remapped["itemOrderByChapter"] = next_item_order
+
+    return remapped
+
+
 @transaction.atomic
 def save_course_draft(
     *,
@@ -131,6 +199,9 @@ def save_course_draft(
     cover_color: str | None = None,
 ) -> CourseDraft:
     """Replace mutable CourseDraft curriculum structure cleanly (Rule B)."""
+    # Track 4: Lock parent Course row (SQL Server WITH (ROWLOCK, UPDLOCK)) to serialize
+    # concurrent draft saves and review publishing without deadlock or partial snapshots.
+    course = Course.objects.select_for_update().get(pk=course.pk)
     if not can_edit_course_draft(actor, course):
         raise CourseDomainError("PERMISSION_DENIED", "غير مصرح لك بتعديل منهج هذه الدورة.", status_code=403)
 
@@ -234,6 +305,9 @@ def save_course_draft(
                 return max(0, int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2]))
         return 0
 
+    chapter_id_map: dict[str, str] = {}
+    item_id_map: dict[str, str] = {}
+
     for m_idx, m_data in enumerate(modules_payload):
         if not isinstance(m_data, dict):
             continue
@@ -242,11 +316,14 @@ def save_course_draft(
             validate_non_empty_text(m_title)
         except DjangoValidationError as exc:
             raise CourseDomainError("VALIDATION_ERROR", "عنوان الوحدة/الفصل لا يمكن أن يكون فارغاً.", status_code=400) from exc
+        old_mod_id = str(m_data.get("id") or "").strip()
         mod = Module.objects.create(
             course_draft=draft,
             title=m_title,
             sort_order=_safe_non_neg_int(m_data.get("sortOrder"), m_idx),
         )
+        if old_mod_id:
+            chapter_id_map[old_mod_id] = str(mod.id)
         lessons_list = m_data.get("lessons") if m_data.get("lessons") is not None else m_data.get("items", [])
         if not isinstance(lessons_list, list):
             lessons_list = []
@@ -289,6 +366,7 @@ def save_course_draft(
                 if raw_lesson_desc is not None
                 else ""
             )
+            old_lesson_id = str(l_data.get("id") or "").strip()
             lesson = LessonItem.objects.create(
                 module=mod,
                 title=l_title,
@@ -299,6 +377,8 @@ def save_course_draft(
                 duration_seconds=_parse_duration_val(l_data),
                 download_policy=dl_policy,
             )
+            if old_lesson_id:
+                item_id_map[old_lesson_id] = str(lesson.id)
             raw_media_id = l_data.get("mediaId") or l_data.get("mediaAssetId")
             asset = None
             if raw_media_id is not None and str(raw_media_id).isdigit():
@@ -357,6 +437,13 @@ def save_course_draft(
                     passing_score=ps,
                 )
 
+    # Remap chapter/item IDs inside refresher_config_json to the newly persisted Module/LessonItem IDs
+    if isinstance(draft.refresher_config_json, dict) and (chapter_id_map or item_id_map):
+        draft.refresher_config_json = _remap_refresher_config_ids(
+            draft.refresher_config_json, chapter_id_map, item_id_map
+        )
+        draft.save(update_fields=["refresher_config_json"])
+
     # Register MediaContentReference for any media uploaded in refresher-only items/chapters
     effective_refresher = draft.refresher_config_json if isinstance(draft.refresher_config_json, dict) else {}
     refresher_items_to_ref: list[dict[str, Any]] = []
@@ -389,6 +476,7 @@ def save_course_draft(
 @transaction.atomic
 def submit_course_for_review(*, actor: User, course: Course) -> CourseReviewSubmission:
     """Submit Course for review (OD-PF-07 non-empty description gate & OD-PF-03-B)."""
+    course = Course.objects.select_for_update().get(pk=course.pk)
     if not can_edit_course_draft(actor, course):
         raise CourseDomainError("PERMISSION_DENIED", "غير مصرح لك بتقديم هذه الدورة للمراجعة.", status_code=403)
     if not course.description or not course.description.strip():
@@ -396,6 +484,12 @@ def submit_course_for_review(*, actor: User, course: Course) -> CourseReviewSubm
             "DESCRIPTION_REQUIRED_FOR_REVIEW",
             "وصف الدورة مطلوب قبل إرسالها للمراجعة.",
             status_code=400,
+        )
+    if CourseReviewSubmission.objects.filter(course=course, review_status="Pending").exists():
+        raise CourseDomainError(
+            "REVIEW_ALREADY_PENDING",
+            "يوجد طلب مراجعة قيد الانتظار لهذه الدورة بالفعل.",
+            status_code=409,
         )
 
     now = timezone.now()
@@ -437,6 +531,11 @@ def decide_course_review(
     note_body: str | None = None,
 ) -> tuple[CourseReviewSubmission, PublishedCourseVersion | None]:
     """Approve & publish immutable PublishedCourseVersion, or return for revision."""
+    # Track 4: Lock Course FIRST then CourseReviewSubmission (parent -> child lock order)
+    # to serialize concurrent approvals, prevent duplicate version_number IntegrityError,
+    # and avoid deadlock cycles with save_course_draft / submit_course_for_review.
+    course = Course.objects.select_for_update().get(pk=submission.course_id)
+    submission = CourseReviewSubmission.objects.select_for_update().get(pk=submission.pk)
     if submission.review_status != "Pending":
         raise CourseDomainError("ALREADY_DECIDED", "تم البت في طلب المراجعة هذا بالفعل.", status_code=409)
 
@@ -484,12 +583,15 @@ def decide_course_review(
 
     # Snapshot CourseDraft -> PublishedCourseVersion (Rule B)
     if draft is not None:
+        pub_chapter_id_map: dict[str, str] = {}
+        pub_item_id_map: dict[str, str] = {}
         for mod in Module.objects.filter(course_draft=draft).order_by("sort_order", "id"):
             pub_mod = Module.objects.create(
                 published_version=pub_ver,
                 title=mod.title,
                 sort_order=mod.sort_order,
             )
+            pub_chapter_id_map[str(mod.id)] = str(pub_mod.id)
             for lesson in LessonItem.objects.filter(module=mod).order_by("sort_order", "id"):
                 pub_lesson = LessonItem.objects.create(
                     module=pub_mod,
@@ -501,6 +603,7 @@ def decide_course_review(
                     duration_seconds=lesson.duration_seconds,
                     download_policy=lesson.download_policy,
                 )
+                pub_item_id_map[str(lesson.id)] = str(pub_lesson.id)
                 quiz = QuizDefinition.objects.filter(lesson_item=lesson).first()
                 if quiz is not None:
                     QuizDefinition.objects.create(
@@ -508,6 +611,11 @@ def decide_course_review(
                         questions_json=quiz.questions_json,
                         passing_score=quiz.passing_score,
                     )
+        if isinstance(pub_ver.refresher_config_json, dict) and (pub_chapter_id_map or pub_item_id_map):
+            pub_ver.refresher_config_json = _remap_refresher_config_ids(
+                pub_ver.refresher_config_json, pub_chapter_id_map, pub_item_id_map
+            )
+            pub_ver.save(update_fields=["refresher_config_json"])
         from apps.media.models import MediaContentReference
 
         for d_ref in MediaContentReference.objects.filter(course_draft=draft, detached_at__isnull=True):
@@ -531,8 +639,16 @@ def decide_course_review(
         target_entity_id=str(pub_ver.id),
         details_snapshot={"courseId": course.id, "versionNumber": pub_ver.version_number},
     )
-    _notify_eligible_trainees_on_publish(course)
+    course_id = course.id
+    transaction.on_commit(lambda: _notify_eligible_trainees_on_publish_by_id(course_id))
     return submission, pub_ver
+
+
+def _notify_eligible_trainees_on_publish_by_id(course_id: int) -> int:
+    course = Course.objects.filter(pk=course_id).first()
+    if course is None:
+        return 0
+    return _notify_eligible_trainees_on_publish(course)
 
 
 def _notify_eligible_trainees_on_publish(course: Course) -> int:
@@ -542,6 +658,7 @@ def _notify_eligible_trainees_on_publish(course: Course) -> int:
         return 0
 
     from apps.communications.models import NotificationItem
+    from shared.db import chunked_unique_values
 
     active_trainees = User.objects.filter(role_id="trainee", status="Active").only("id", "metro_line_id")
     if access_mode == "all_trainees":
@@ -554,9 +671,12 @@ def _notify_eligible_trainees_on_publish(course: Course) -> int:
 
     title = f"مقرر تدريبي جديد متاح لك: {course.title}"
     body = f"أصبح المقرر التدريبي «{course.title}» متاحاً الآن في كتالوج المقررات ضمن الفئة المستهدفة الخاصة بك."
-    existing_user_ids = set(
-        NotificationItem.objects.filter(user__in=recipients, title=title).values_list("user_id", flat=True)
-    )
+    recipient_ids = [u.id for u in recipients]
+    existing_user_ids: set[int] = set()
+    for id_chunk in chunked_unique_values(recipient_ids):
+        existing_user_ids.update(
+            NotificationItem.objects.filter(user_id__in=id_chunk, title=title).values_list("user_id", flat=True)
+        )
     now = timezone.now()
     to_create = [
         NotificationItem(user=u, title=title, body=body, is_read=False, created_at=now)
@@ -564,7 +684,7 @@ def _notify_eligible_trainees_on_publish(course: Course) -> int:
         if u.id not in existing_user_ids
     ]
     if to_create:
-        NotificationItem.objects.bulk_create(to_create)
+        NotificationItem.objects.bulk_create(to_create, batch_size=500)
     return len(to_create)
 
 

@@ -131,19 +131,22 @@ export const permissionsApi = {
   },
 
   /**
-   * Sets delegated operational authority status for a user
+   * Sets delegated operational authority status for a user (bulk toggle or per-capability)
    */
   async setDelegatedAuthority(
     userId: string,
     enabled: boolean,
-    options?: RequestOptions
+    options?: RequestOptions & { capabilityKey?: string }
   ): Promise<{ userId: string; enabled: boolean }> {
+    const { capabilityKey, ...reqOptions } = options || {};
     return apiClient<{ userId: string; enabled: boolean }>(
       `/api/admin/permissions/governance/delegation/${encodeURIComponent(userId)}`,
       {
         method: 'POST',
-        body: JSON.stringify({ enabled }),
-        ...options,
+        body: JSON.stringify(
+          capabilityKey ? { capabilityKey, enabled } : { enabled }
+        ),
+        ...reqOptions,
       }
     );
   },

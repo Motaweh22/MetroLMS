@@ -117,10 +117,14 @@ class UserOverrideDetailView(APIView):
         target = get_visible_user_or_none(request.user, user_id)
         if target is None:
             return error_response("RESOURCE_NOT_FOUND", "المورد المطلوب غير موجود أو تم نقله.", status.HTTP_404_NOT_FOUND)
-        override, _ = UserPermissionOverride.objects.get_or_create(
-            user=target,
-            defaults={"granted_capabilities_json": [], "denied_capabilities_json": []},
-        )
+        # Track 4: Strictly read-only GET — do not insert empty UserPermissionOverride rows on read.
+        override = UserPermissionOverride.objects.filter(user=target).first()
+        if override is None:
+            override = UserPermissionOverride(
+                user=target,
+                granted_capabilities_json=[],
+                denied_capabilities_json=[],
+            )
         return success_response({"override": UserPermissionOverrideSerializer(override).data})
 
     def put(self, request: Request, user_id: int):
@@ -223,6 +227,15 @@ class DelegatedAuthorityView(APIView):
         )
 
     def post(self, request: Request, user_id: int):
+        from django.db import transaction
+
+        from apps.governance.services.governance_service import record_audit_log
+        from shared.permissions.constants import (
+            ALL_CAPABILITIES,
+            READ_ONLY_CAPABILITIES,
+            ROLE_CAPABILITY_CEILINGS,
+        )
+
         target = get_visible_user_or_none(request.user, user_id)
         if target is None:
             return error_response("RESOURCE_NOT_FOUND", "المورد المطلوب غير موجود أو تم نقله.", status.HTTP_404_NOT_FOUND)
@@ -234,6 +247,54 @@ class DelegatedAuthorityView(APIView):
                 status.HTTP_400_BAD_REQUEST,
             )
 
+        delegatable_caps = sorted(
+            ROLE_CAPABILITY_CEILINGS.get("assistant_admin", frozenset())
+            - READ_ONLY_CAPABILITIES
+            - IMMUTABLE_BLOCKED_FOR_ASSISTANT_ADMIN
+            - {"approvals.submit_request"}
+        )
+
+        raw_capability = request.data.get("capabilityKey")
+        raw_enabled = request.data.get("enabled")
+
+        # Mode A: Bulk operational delegation toggle (`{ enabled: boolean }` without `capabilityKey`)
+        if raw_capability is None and isinstance(raw_enabled, bool):
+            now = timezone.now()
+            with transaction.atomic():
+                if raw_enabled:
+                    for cap in delegatable_caps:
+                        DelegatedAuthority.objects.get_or_create(
+                            user=target,
+                            capability_key=cap,
+                            is_active=True,
+                            defaults={
+                                "granted_by_user": request.user,
+                                "granted_at": now,
+                            },
+                        )
+                else:
+                    DelegatedAuthority.objects.filter(user=target, is_active=True).update(is_active=False)
+                record_audit_log(
+                    action="permissions.delegation_toggled",
+                    actor=request.user,
+                    target_entity_type="User",
+                    target_entity_id=str(target.id),
+                    details_snapshot={
+                        "enabled": raw_enabled,
+                        "capabilityCount": len(delegatable_caps) if raw_enabled else 0,
+                    },
+                )
+            qs = DelegatedAuthority.objects.filter(user=target, is_active=True).order_by("id")
+            return success_response(
+                {
+                    "userId": str(target.id),
+                    "enabled": qs.exists(),
+                    "delegations": DelegatedAuthoritySerializer(qs, many=True).data,
+                },
+                status_code=status.HTTP_200_OK,
+            )
+
+        # Mode B: Single-capability grant or revoke (`{ capabilityKey, enabled?: boolean }`)
         serializer = DelegatedAuthoritySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         capability_key = serializer.validated_data["capability_key"]
@@ -244,18 +305,64 @@ class DelegatedAuthorityView(APIView):
                 "هذه الصلاحية محجوبة بصورة قطعية عن مساعد مدير النظام.",
                 status.HTTP_403_FORBIDDEN,
             )
+        if capability_key not in ALL_CAPABILITIES or capability_key not in ROLE_CAPABILITY_CEILINGS.get(
+            "assistant_admin", frozenset()
+        ):
+            return error_response(
+                "INVALID_CAPABILITY",
+                "الصلاحية المطلوبة غير معروفة أو تقع خارج النطاق المسموح لتفويض مساعد مدير النظام.",
+                status.HTTP_400_BAD_REQUEST,
+            )
 
-        delegation, created = DelegatedAuthority.objects.get_or_create(
-            user=target,
-            capability_key=capability_key,
-            is_active=True,
-            defaults={
-                "granted_by_user": request.user,
-                "granted_at": timezone.now(),
-            },
-        )
+        if raw_enabled is False:
+            with transaction.atomic():
+                DelegatedAuthority.objects.filter(
+                    user=target, capability_key=capability_key, is_active=True
+                ).update(is_active=False)
+                record_audit_log(
+                    action="permissions.delegation_revoked",
+                    actor=request.user,
+                    target_entity_type="User",
+                    target_entity_id=str(target.id),
+                    details_snapshot={"capabilityKey": capability_key},
+                )
+            qs = DelegatedAuthority.objects.filter(user=target, is_active=True).order_by("id")
+            return success_response(
+                {
+                    "userId": str(target.id),
+                    "enabled": qs.exists(),
+                    "revoked": True,
+                    "capabilityKey": capability_key,
+                    "delegations": DelegatedAuthoritySerializer(qs, many=True).data,
+                },
+                status_code=status.HTTP_200_OK,
+            )
+
+        with transaction.atomic():
+            delegation, created = DelegatedAuthority.objects.get_or_create(
+                user=target,
+                capability_key=capability_key,
+                is_active=True,
+                defaults={
+                    "granted_by_user": request.user,
+                    "granted_at": timezone.now(),
+                },
+            )
+            record_audit_log(
+                action="permissions.delegation_granted",
+                actor=request.user,
+                target_entity_type="User",
+                target_entity_id=str(target.id),
+                details_snapshot={"capabilityKey": capability_key},
+            )
+        qs = DelegatedAuthority.objects.filter(user=target, is_active=True).order_by("id")
         return success_response(
-            {"delegation": DelegatedAuthoritySerializer(delegation).data},
+            {
+                "userId": str(target.id),
+                "enabled": qs.exists(),
+                "delegation": DelegatedAuthoritySerializer(delegation).data,
+                "delegations": DelegatedAuthoritySerializer(qs, many=True).data,
+            },
             status_code=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
 

@@ -56,6 +56,13 @@ def delete_user_with_d01_cascade(
     reason: str = "",
 ) -> DeletedUserTombstone:
     """D-01: Create Tombstone, anonymize/preserve historical records, delete user-owned data across 8 Features."""
+    # Track 4 (BUG-021): Row-lock target_user (SQL Server WITH (ROWLOCK, UPDLOCK)) so concurrent
+    # deletion requests serialize cleanly without colliding on DeletedUserTombstone uniqueness.
+    locked_target = User.objects.select_for_update().select_related("role").filter(pk=target_user.pk).first()
+    if locked_target is None:
+        raise UserDeletionError("RESOURCE_NOT_FOUND", "المستخدم غير موجود أو تم حذفه بالفعل.", 404)
+    target_user = locked_target
+
     if target_user.role_id == "developer":
         if actor.role_id != "developer":
             raise UserDeletionError("RESOURCE_NOT_FOUND", "المستخدم غير موجود.", 404)
@@ -142,6 +149,20 @@ def delete_user_with_d01_cascade(
 
     ServerSession.objects.filter(user=target_user).delete()
     UserPermissionOverride.objects.filter(user=target_user).delete()
+
+    # 3b. Auto-cancel open PendingApprovalRequest rows targeting or requested by the deleted user (D-01 / BUG-021)
+    # Strictly preserves decided historical approvals and immutable AuditLogEntry rows.
+    from django.db.models import Q
+    from apps.governance.models import PendingApprovalRequest
+
+    PendingApprovalRequest.objects.filter(execution_status="Pending").filter(
+        Q(target_entity_type="User", target_entity_id=str(target_user.id))
+        | Q(requested_by_id=str(target_user.id))
+    ).update(
+        execution_status="Cancelled",
+        decided_at=now,
+        reason="تم الإلغاء تلقائياً بسبب الحذف الدائم للمستخدم (D-01).",
+    )
 
     # 4. Delete User (frees phone_e164, national_id, and email per OD-PF-01)
     User.objects.filter(pk=target_user.pk).delete()

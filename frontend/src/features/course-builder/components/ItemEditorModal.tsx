@@ -118,6 +118,16 @@ const CONTENT_TYPE_CONFIG: Record<
     badgeLabel: 'مورد قابل للتنزيل',
     badgeVariant: 'neutral',
   },
+  quiz: {
+    label: 'اختبار تقييمي (Quiz)',
+    shortLabel: 'اختبار',
+    icon: 'checkCircle',
+    accept: '',
+    maxSizeMB: 0,
+    isInAppViewer: true,
+    badgeLabel: 'اختبار داخل مشغل التعلم',
+    badgeVariant: 'warning',
+  },
   other: {
     label: 'ملحق تدريبي إضافي',
     shortLabel: 'ملف مرفق',

@@ -91,6 +91,8 @@ export interface ManagedUserDTO {
   name: string;
   /** Optional English full display name */
   nameEn?: string;
+  /** Optional display initials */
+  initials?: string;
   /** Username for login / identity resolution */
   username: string;
   /** Optional HR Employee Number (الرقم الوظيفي) */
@@ -255,6 +257,15 @@ export const METRO_JOB_TITLES: string[] = [
 /**
  * Metric summary card data for a user's transcript (Phase 3)
  */
+export interface UserReminderCourseSummary {
+  courseId: string;
+  courseTitle: string;
+  groupName?: string | null;
+  cycleCode?: string | null;
+  progressPercent: number;
+  status: 'not_started' | 'in_progress' | 'completed';
+}
+
 export interface UserTranscriptMetrics {
   /** Total verified accumulated learning hours, or null when cumulative multi-session telemetry is not tracked */
   totalLearningHours: number | null;
@@ -268,6 +279,12 @@ export interface UserTranscriptMetrics {
   totalAttemptsCount: number;
   /** Total count of completed attempts across all courses */
   completedAttemptsCount: number;
+  /** Total count of reminder/refresher courses the user is enrolled in or took */
+  reminderCoursesCount?: number;
+  /** Count of completed reminder/refresher courses */
+  completedReminderCoursesCount?: number;
+  /** Detailed list of reminder/refresher courses taken by the user */
+  reminderCourses?: UserReminderCourseSummary[];
 }
 
 /**
@@ -278,6 +295,8 @@ export interface UserTranscriptCourseItem {
   title: string;
   description?: string;
   level?: string;
+  courseRole?: 'core' | 'reminder';
+  reminderGroups?: Array<{ groupId: string; groupName: string; cycleCode?: string | null }>;
   thumbnailUrl?: string;
   progressPercent: number;
   status: 'not_started' | 'in_progress' | 'completed';

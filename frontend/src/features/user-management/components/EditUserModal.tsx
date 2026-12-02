@@ -9,6 +9,7 @@ import {
   DEFAULT_LEADERSHIP_TITLES,
   formatMaritalStatusByGender,
   detectGenderFromNationalId,
+  type CreateUserRequestDTO,
   type ManagedUserDTO,
   type UserGender,
 } from '@/core/user-management/types';
@@ -289,7 +290,7 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
       if (newPassword) {
         payload.password = newPassword;
       }
-      await userManagementApi.updateUser(user.id, payload as any);
+      await userManagementApi.updateUser(user.id, payload as Partial<CreateUserRequestDTO>);
       toast.success(`تم تحديث بيانات "${name.trim()}" بنجاح.`);
       onSuccess();
       onClose();

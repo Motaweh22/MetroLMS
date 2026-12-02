@@ -25,7 +25,9 @@ export const IsolatedSessionModal: React.FC<IsolatedSessionModalProps> = ({
     clearError,
   } = useIsolatedSession();
 
-  const [selectedPersonaId, setSelectedPersonaId] = useState<string>('USR_TEST_ADMIN_001');
+  const [selectedPersonaId, setSelectedPersonaId] = useState<string>(() =>
+    import.meta.env.DEV ? 'USR_TEST_ADMIN_001' : ''
+  );
   const [localError, setLocalError] = useState<string | null>(null);
 
   if (!isOpen) return null;

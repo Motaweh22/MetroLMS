@@ -208,12 +208,14 @@ class CourseSerializer(serializers.ModelSerializer):
     primaryLecturerId = serializers.IntegerField(source="primary_lecturer_id", read_only=True)
     lifecycleStatus = serializers.CharField(source="lifecycle_status", read_only=True)
     accessMode = serializers.CharField(source="access_mode", read_only=True)
+    commentsEnabled = serializers.BooleanField(source="comments_enabled", read_only=True)
     qrSettings = serializers.SerializerMethodField()
     status = serializers.SerializerMethodField()
     level = serializers.SerializerMethodField()
     lecturer = serializers.SerializerMethodField()
     lecturerName = serializers.SerializerMethodField()
     lecturerPhone = serializers.SerializerMethodField()
+    whatsappContacts = serializers.SerializerMethodField()
     duration = serializers.SerializerMethodField()
     thumbnail = serializers.SerializerMethodField()
     coverType = serializers.SerializerMethodField()
@@ -249,12 +251,14 @@ class CourseSerializer(serializers.ModelSerializer):
             "primaryLecturerId",
             "lifecycleStatus",
             "accessMode",
+            "commentsEnabled",
             "qrSettings",
             "status",
             "level",
             "lecturer",
             "lecturerName",
             "lecturerPhone",
+            "whatsappContacts",
             "duration",
             "thumbnail",
             "coverType",
@@ -523,6 +527,15 @@ class CourseSerializer(serializers.ModelSerializer):
                 return f"{hours}:{rem_mins:02d}:{secs:02d}"
             return f"{mins}:{secs:02d}"
 
+        from apps.courses.models import QuizDefinition
+
+        all_lesson_ids = [l.id for mod_lessons in lessons_by_mod.values() for l in mod_lessons]
+        quiz_by_lesson_id: dict[int, QuizDefinition] = {}
+        if all_lesson_ids:
+            for qd in QuizDefinition.objects.filter(lesson_item_id__in=all_lesson_ids):
+                quiz_by_lesson_id[qd.lesson_item_id] = qd
+        include_quiz_answers = _can_serializer_use_draft(obj, self.context)
+
         result = []
         for m in mods:
             items_out = []
@@ -541,6 +554,24 @@ class CourseSerializer(serializers.ModelSerializer):
                     "downloadPolicy": dl_policy,
                     "canDownload": dl_policy != "never",
                 }
+                qd = quiz_by_lesson_id.get(l.id)
+                if qd is not None:
+                    raw_qs = qd.questions_json if isinstance(qd.questions_json, list) else []
+                    sanitized_qs = []
+                    for q_idx, q_item in enumerate(raw_qs):
+                        if not isinstance(q_item, dict):
+                            continue
+                        q_copy = dict(q_item)
+                        q_copy.setdefault("id", str(q_idx))
+                        if not include_quiz_answers:
+                            q_copy.pop("correctIndex", None)
+                            q_copy.pop("correctOption", None)
+                            q_copy.pop("correctAnswer", None)
+                        sanitized_qs.append(q_copy)
+                    item_dict["quiz"] = {
+                        "passingScore": float(qd.passing_score),
+                        "questions": sanitized_qs,
+                    }
                 dur_formatted = _format_duration_str(dur_sec)
                 if dur_formatted:
                     item_dict["duration"] = dur_formatted
@@ -582,6 +613,32 @@ class CourseSerializer(serializers.ModelSerializer):
 
     def get_chapters(self, obj: Course) -> list:
         return self.get_modules(obj)
+
+    def get_whatsappContacts(self, obj: Course) -> list[dict]:
+        from apps.communications.models import WhatsAppContact
+
+        rows = WhatsAppContact.objects.filter(course=obj).order_by("id")
+        out: list[dict] = []
+        for c in rows:
+            raw_label = str(c.label or "").strip()
+            if " | " in raw_label:
+                name_part, role_part = raw_label.split(" | ", 1)
+                name = name_part.strip()
+                role = role_part.strip()
+            else:
+                name = raw_label or "دعم المقرر"
+                role = "دعم المقرر"
+            out.append(
+                {
+                    "id": str(c.id),
+                    "name": name,
+                    "role": role,
+                    "number": c.phone_e164,
+                    "phoneE164": c.phone_e164,
+                    "label": raw_label,
+                }
+            )
+        return out
 
     def get_courseZipPolicy(self, obj: Course) -> str:
         draft = self._get_draft(obj)

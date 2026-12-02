@@ -1,0 +1,57 @@
+name: MetroLMS Frontend CI & Production Hygiene
+
+on:
+  push:
+    branches: [main, release-clean]
+  pull_request:
+    branches: [main, release-clean]
+
+jobs:
+  frontend-quality:
+    name: Frontend Typecheck, Lint, Unit Tests & Clean Production Build
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies (reproducible lockfile)
+        run: npm ci
+
+      - name: Production TypeScript check
+        run: npm run typecheck:prod
+
+      - name: Production ESLint check
+        run: npm run lint:prod
+
+      - name: Pure Frontend Unit & Component Tests (Vitest — No MSW)
+        run: npm run test:unit
+
+      - name: Staging Build Verification (Test Cards Enabled)
+        env:
+          VITE_SHOW_TEST_CARDS: 'true'
+        run: npx vite build --mode staging --outDir dist-staging
+
+      - name: Genuine Production Build Verification (Test Cards Excluded)
+        env:
+          VITE_SHOW_TEST_CARDS: 'false'
+        run: npx vite build --outDir dist-prod
+
+      - name: Production Bundle Cleanliness Gate (MFR-45 / Track 3)
+        working-directory: .
+        run: node scripts/verify-production-cleanliness.mjs frontend/dist-prod
+
+  # Real Browser E2E requires a live Windows + Microsoft SQL Server + Django environment.
+  # Run manually or on a self-hosted Windows runner with SQL Server access:
+  #   npm run test:e2e          (Playwright Chromium)
+  #   npm run test:e2e:chrome   (Installed Google Chrome)

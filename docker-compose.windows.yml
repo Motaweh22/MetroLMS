@@ -19,6 +19,7 @@ services:
     env_file:
       - "${METROLMS_DOCKER_ENV_FILE:-./backend/.env.docker}"
     environment:
+      DJANGO_SETTINGS_MODULE: "config.settings.production"
       METROLMS_SERVE_FRONTEND: "True"
       METROLMS_FRONTEND_DIST_DIR: "C:\\app\\frontend\\dist"
       METROLMS_MEDIA_ROOT: "C:\\MetroLMSMedia"

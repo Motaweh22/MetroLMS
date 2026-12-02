@@ -119,7 +119,10 @@ export const EnrollmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     loadedEpoch === sessionEpoch
   );
 
-  const activeEnrollments = isCurrentSessionState ? enrollments : [];
+  const activeEnrollments = useMemo(
+    () => (isCurrentSessionState ? enrollments : []),
+    [isCurrentSessionState, enrollments]
+  );
   const activeEnrolledCourseIds = useMemo(() => {
     return activeEnrollments.map((e) => e.courseId.toLowerCase());
   }, [activeEnrollments]);

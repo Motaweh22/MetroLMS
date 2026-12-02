@@ -12,6 +12,7 @@ import {
   VideoPlayer,
   DocumentViewer,
   ImageViewer,
+  QuizPlayer,
   CurriculumSidebar,
   LearningHeader,
   PlayerToolbar,
@@ -47,12 +48,18 @@ export const LearningPlayerPage: React.FC = () => {
   const isStaffPreview = Boolean(user?.role && user.role !== 'user' && !isEnrolled);
   const progressCourseId =
     effectiveCourseId && (user?.role === 'user' || isEnrolled) ? effectiveCourseId : undefined;
+  // Refresher version is entered strictly via Group link (?version=refresher); never hijack Main course access
+  const isRefresherContext =
+    searchParams.get('version') === 'refresher' ||
+    searchParams.get('refresher') === 'true';
+
   const {
     progress,
     isLoading: progressLoading,
     error: progressError,
     requiresAttemptSelection,
     eligibleAttempts,
+    refetch: refetchProgress,
     completeLesson,
     isSubmitting,
     updateLocalActivity,
@@ -60,6 +67,7 @@ export const LearningPlayerPage: React.FC = () => {
     attemptId: urlAttemptId,
     groupId: urlGroupId,
     cycleId: urlCycleId,
+    version: isRefresherContext ? 'refresher' : undefined,
   });
 
   const [celebrationOpen, setCelebrationOpen] = useState<boolean>(false);
@@ -85,11 +93,6 @@ export const LearningPlayerPage: React.FC = () => {
   const handleCancelAttemptSelection = useCallback(() => {
     navigate('/courses');
   }, [navigate]);
-
-  const isRefresherContext =
-    searchParams.get('version') === 'refresher' ||
-    searchParams.get('refresher') === 'true' ||
-    (progress as { courseRole?: string } | null)?.courseRole === 'reminder';
 
   const effectiveCourse = useMemo(() => {
     if (!course) return course;
@@ -315,6 +318,15 @@ export const LearningPlayerPage: React.FC = () => {
         currentLessonTitle={currentItem?.title}
         progressPercent={progress?.progressPercent ?? 0}
         userRole={user?.role}
+        isRefresher={isRefresherContext}
+        courseDetailUrl={
+          isRefresherContext
+            ? `/courses/${course.id}?${new URLSearchParams({
+                ...(urlGroupId ? { groupId: urlGroupId } : {}),
+                version: 'refresher',
+              }).toString()}`
+            : `/courses/${course.id}`
+        }
       />
 
       {/* Main Learning Workspace */}
@@ -449,6 +461,19 @@ export const LearningPlayerPage: React.FC = () => {
                 isReadOnly={progress?.accessMode === 'review_only'}
                 onComplete={handleComplete}
               />
+            ) : currentItem.type === 'quiz' || Boolean(currentItem.quiz) ? (
+              <QuizPlayer
+                courseId={course.id}
+                item={currentItem}
+                isCompleted={currentItem.isCompleted}
+                isReadOnly={progress?.accessMode === 'review_only' || isStaffPreview}
+                onQuizPassed={async (progressPercent) => {
+                  await refetchProgress();
+                  if (progressPercent === 100) {
+                    setCelebrationOpen(true);
+                  }
+                }}
+              />
             ) : (
               <DocumentViewer
                 item={{
@@ -546,6 +571,7 @@ export const LearningPlayerPage: React.FC = () => {
               courseTitle={course.title}
               commentsEnabled={course.commentsEnabled}
               isEnrolled={isEnrolled}
+              isRefresher={isRefresherContext}
               courseLecturerId={course.lecturerId ?? undefined}
               courseCoLecturers={course.coLecturers}
               theme="dark"

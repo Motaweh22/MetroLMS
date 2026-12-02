@@ -77,6 +77,14 @@ class Bp05GovernanceAndAuditTests(TestCase):
         return c
 
     def test_approval_202_decision_409_and_inv_r10_execution_failed(self) -> None:
+        from apps.groups.models import TrainingGroup
+
+        target_group = TrainingGroup.objects.create(
+            name="مجموعة اختبار الاعتماد",
+            group_type="regular",
+            is_archived=False,
+            auto_renewal_enabled=False,
+        )
         assistant_client = self._login(self.assistant.phone_e164)
         admin_client = self._login(self.admin.phone_e164)
 
@@ -85,8 +93,8 @@ class Bp05GovernanceAndAuditTests(TestCase):
             data={
                 "actionType": "group_delete",
                 "targetEntityType": "TrainingGroup",
-                "targetEntityId": "42",
-                "payloadSnapshot": {"groupId": 42},
+                "targetEntityId": str(target_group.id),
+                "payloadSnapshot": {"groupId": target_group.id},
                 "reason": "  طلب حذف  ",
             },
             content_type="application/json",
@@ -104,7 +112,7 @@ class Bp05GovernanceAndAuditTests(TestCase):
             403,
         )
 
-        # Admin approves -> Executed
+        # Admin approves -> Executed AND real SQL Server TrainingGroup row is archived
         dec_res = admin_client.post(
             f"/api/admin/permissions/governance/approvals/{req_id}/decide",
             data={"decision": "approve", "reason": "موافق"},
@@ -112,6 +120,8 @@ class Bp05GovernanceAndAuditTests(TestCase):
         )
         self.assertEqual(dec_res.status_code, 200)
         self.assertEqual(dec_res.json()["data"]["approval"]["executionStatus"], "Executed")
+        target_group.refresh_from_db()
+        self.assertTrue(target_group.is_archived)
 
         # Second decision -> 409 ALREADY_DECIDED
         dup_res = admin_client.post(

@@ -24,10 +24,11 @@ import type { User, UserRole, LoginCredentials } from './types';
 import { ROLE_CANONICAL_LABELS_AR } from '@/core/permissions/types';
 
 /**
- * Authoritative Canonical Developer User ID (Invariants INV-R1 and INV-R8)
- * Only this canonical identity is authorized to launch or restore isolated role test sessions.
+ * Authoritative Canonical Developer User ID for DEV-only isolated role testing (Invariants INV-R1 and INV-R8).
+ * Gated to development environments only; in production builds, real Developer identity is established
+ * exclusively by Django server-side session authentication (role === 'developer'), never by hardcoded client ID.
  */
-export const CANONICAL_DEVELOPER_ID = 'USR_DEV_001';
+export const CANONICAL_DEVELOPER_ID = import.meta.env.DEV ? 'USR_DEV_001' : '';
 
 export interface SyntheticTestPersona {
   /** Canonical test user identifier (e.g. USR_TEST_SUPER_001) */

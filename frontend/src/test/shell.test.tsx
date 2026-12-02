@@ -57,8 +57,8 @@ describe('Increment 2: Application Shell & Responsive Layout Verification', () =
       expect(screen.getByText('م. أحمد ممدوح')).toBeInTheDocument();
       expect(screen.getAllByText('مسؤول التدريب والتشغيل').length).toBeGreaterThan(0);
 
-      // Verify quick action link to design system
-      expect(screen.getByRole('button', { name: /معمل التصميم/i })).toBeInTheDocument();
+      // Verify Developer-only Design System link is hidden for non-developer (admin) per MFR-25
+      expect(screen.queryByRole('button', { name: /معمل التصميم/i })).not.toBeInTheDocument();
 
       // Verify notifications trigger
       expect(screen.getByLabelText(/عرض التنبيهات/i)).toBeInTheDocument();
@@ -80,26 +80,26 @@ describe('Increment 2: Application Shell & Responsive Layout Verification', () =
       const handleToggle = vi.fn();
       render(
         <MemoryRouter initialEntries={['/dashboard']}>
-          <Sidebar isCollapsed={false} onToggleCollapse={handleToggle} />
+          <Sidebar isCollapsed={false} onToggleCollapse={handleToggle} userRole="developer" />
         </MemoryRouter>
       );
 
       // Active implemented link
-      const dashboardLink = screen.getByRole('link', { name: /لوحة المتابعة الرئيسية/i });
+      const dashboardLink = screen.getByRole('link', { name: /لوحة المتابعة/i });
       expect(dashboardLink).toBeInTheDocument();
       expect(dashboardLink).toHaveClass('bg-primary-dark', 'text-white');
 
       // Implemented course link is functional
-      expect(screen.getByRole('link', { name: /دليل الدورات التدريبية/i })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /دليل الدورات/i })).toBeInTheDocument();
 
       // Implemented groups link is functional and points to /admin/groups
-      const groupsLink = screen.getByRole('link', { name: /المجموعات ومواعيد الاستحقاق/i });
+      const groupsLink = screen.getByRole('link', { name: /إدارة المجموعات/i });
       expect(groupsLink).toBeInTheDocument();
       expect(groupsLink).toHaveAttribute('href', '/admin/groups');
 
-      // Planned route (Increment 11 Administration) is rendered as disabled presentation
-      expect(screen.getByText(/إدارة النظام والتكامل/i)).toBeInTheDocument();
-      expect(screen.queryByRole('link', { name: /إدارة النظام والتكامل/i })).not.toBeInTheDocument();
+      // Planned route (Increment 12 Administration) is rendered as disabled presentation
+      expect(screen.getByText(/إعدادات النظام/i)).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /إعدادات النظام/i })).not.toBeInTheDocument();
     });
 
     it('toggles between expanded and collapsed states', () => {
@@ -199,7 +199,9 @@ describe('Increment 2: Application Shell & Responsive Layout Verification', () =
       );
 
       expect(screen.getByText('الشركة المصرية لإدارة وتشغيل المترو')).toBeInTheDocument();
-      expect(screen.getByText(/المرحلة 2: هيكل التطبيق/i)).toBeInTheDocument();
+      expect(screen.getByText(/الإدارة العامة للتدريب وتنمية المهارات البشرية/i)).toBeInTheDocument();
+      // Prototype status badge is Developer-only per MFR-25 and must not appear without an authenticated Developer
+      expect(screen.queryByTestId('footer-prototype-badge')).not.toBeInTheDocument();
       expect(screen.getByText(/جميع الحقوق محفوظة © 2026/i)).toBeInTheDocument();
     });
   });

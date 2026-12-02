@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import type { TrainingGroup, GroupEnrollmentPolicy } from '@/core/groups/types';
 import { generateQrSvg, downloadQrCodeImage } from '@/core/utils/qrGenerator';
 import { groupsApi } from '../services/groupsApi';
+import { isApprovalRequiredResponse } from '@/core/api/apiClient';
 import { Modal } from '@/shared/ui/Modal';
 import { Button } from '@/shared/ui/Button';
 import { Badge } from '@/shared/ui/Badge';
@@ -296,9 +297,9 @@ export const GroupQRModal: React.FC<GroupQRModalProps> = ({
     try {
       const nextState = !localIsOpen;
       const res = await groupsApi.toggleQRCode(group.id, nextState);
-      if ((res as any)?.approvalRequired) {
+      if (isApprovalRequiredResponse(res)) {
         toast.info(
-          (res as any).message ||
+          res.message ||
             'تم إرسال طلب تعديل حالة الانضمام للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
         );
         return;
@@ -332,10 +333,10 @@ export const GroupQRModal: React.FC<GroupQRModalProps> = ({
     setActionError(null);
     try {
       const res = await groupsApi.rotateQRCode(group.id);
-      if ((res as any)?.approvalRequired) {
+      if (isApprovalRequiredResponse(res)) {
         setShowRotateConfirm(false);
         toast.info(
-          (res as any).message ||
+          res.message ||
             'تم إرسال طلب إعادة توليد الرمز للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
         );
         return;
@@ -376,9 +377,9 @@ export const GroupQRModal: React.FC<GroupQRModalProps> = ({
       };
 
       const updated = await groupsApi.updateGroup(group.id, dto);
-      if ((updated as any)?.approvalRequired) {
+      if (isApprovalRequiredResponse(updated)) {
         toast.info(
-          (updated as any).message ||
+          updated.message ||
             'تم إرسال طلب تعديل إعدادات الانضمام للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
         );
         return;

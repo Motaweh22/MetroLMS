@@ -20,6 +20,10 @@ class ApprovalNotFoundError(Exception):
     """Raised with HTTP 404 when PendingApprovalRequest does not exist."""
 
 
+class UnsupportedApprovalActionError(Exception):
+    """Raised with HTTP 422 UNSUPPORTED_APPROVAL_ACTION when no executor exists for action_type."""
+
+
 def record_audit_log(
     *,
     action: str,
@@ -115,17 +119,44 @@ def decide_pending_approval(
         )
         return approval
 
-    # Approve & re-validate at execution time (INV-R10)
+    # Approve & re-validate at execution time (INV-R10 / BUG-007)
+    if executor_fn is None:
+        from apps.governance.services.approval_executors import resolve_approval_executor
+
+        resolved_exec = resolve_approval_executor(approval.action_type)
+        if resolved_exec is None:
+            raise UnsupportedApprovalActionError(
+                f"نوع العملية ({approval.action_type}) لا يمتلك منفّذاً معتمداً للتنفيذ التلقائي."
+            )
+
+        def _bound_executor(req_obj: PendingApprovalRequest) -> bool:
+            return resolved_exec(req_obj, reviewer)
+
+        effective_executor: Callable[[PendingApprovalRequest], bool] = _bound_executor
+    else:
+        effective_executor = executor_fn
+
     approval.executed_by_id = str(reviewer.id)
     approval.executed_at = now
-    if executor_fn is not None:
-        try:
-            ok = executor_fn(approval)
-        except Exception:
-            ok = False
-        approval.execution_status = "Executed" if ok else "ExecutionFailed"
-    else:
-        approval.execution_status = "Executed"
+    ok = False
+    exec_error: str | None = None
+    try:
+        with transaction.atomic():
+            ok = bool(effective_executor(approval))
+            if not ok:
+                transaction.set_rollback(True)
+    except Exception as exc:
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "Approval executor failed for request %s (%s): %s",
+            approval.id,
+            approval.action_type,
+            exc,
+        )
+        exec_error = str(exc)[:300]
+        ok = False
+    approval.execution_status = "Executed" if ok else "ExecutionFailed"
 
     approval.save(
         update_fields=[
@@ -143,6 +174,7 @@ def decide_pending_approval(
         target_entity_type="PendingApprovalRequest",
         target_entity_id=str(approval.id),
         reason=norm_reason,
+        details_snapshot={"executionError": exec_error} if exec_error else None,
     )
     return approval
 

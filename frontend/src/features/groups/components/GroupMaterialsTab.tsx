@@ -13,6 +13,7 @@ import { Modal } from '@/shared/ui/Modal';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { useToast } from '@/shared/ui/Toast';
 import { groupsApi } from '../services/groupsApi';
+import { isApprovalRequiredResponse } from '@/core/api/apiClient';
 import {
   formatBytes,
   formatMaterialDate,
@@ -139,9 +140,9 @@ export const GroupMaterialsTab: React.FC<GroupMaterialsTabProps> = ({
     try {
       if (folderToEdit) {
         const res = await groupsApi.updateMaterialFolder(groupId, folderToEdit.id, data);
-        if ((res as any)?.approvalRequired) {
+        if (isApprovalRequiredResponse(res)) {
           toast.info(
-            (res as any).message ||
+            res.message ||
               'تم إرسال طلب تعديل بيانات المجلد للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
           );
           setIsFolderModalOpen(false);
@@ -156,9 +157,9 @@ export const GroupMaterialsTab: React.FC<GroupMaterialsTabProps> = ({
           cycleId: group.currentCycleId,
           parentId: activeFolder ? activeFolder.id : null,
         });
-        if ((res as any)?.approvalRequired) {
+        if (isApprovalRequiredResponse(res)) {
           toast.info(
-            (res as any).message ||
+            res.message ||
               'تم إرسال طلب إنشاء المجلد للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
           );
           setIsFolderModalOpen(false);
@@ -179,10 +180,10 @@ export const GroupMaterialsTab: React.FC<GroupMaterialsTabProps> = ({
     if (!folderToDelete) return;
     try {
       const res = await groupsApi.deleteMaterialFolder(groupId, folderToDelete.id);
-      if ((res as any)?.approvalRequired) {
+      if (isApprovalRequiredResponse(res)) {
         setFolderToDelete(null);
         toast.info(
-          (res as any).message ||
+          res.message ||
             'تم إرسال طلب حذف المجلد للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
         );
         return;
@@ -203,10 +204,10 @@ export const GroupMaterialsTab: React.FC<GroupMaterialsTabProps> = ({
     if (!fileToDelete) return;
     try {
       const res = await groupsApi.deleteMaterialFile(groupId, fileToDelete.id);
-      if ((res as any)?.approvalRequired) {
+      if (isApprovalRequiredResponse(res)) {
         setFileToDelete(null);
         toast.info(
-          (res as any).message ||
+          res.message ||
             'تم إرسال طلب حذف الملف للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
         );
         return;

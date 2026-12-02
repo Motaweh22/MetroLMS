@@ -28,3 +28,8 @@ frontend/src/test/Inside Zoho Desk*
 # OS metadata
 Thumbs.db
 .DS_Store
+
+# Generated backend staticfiles & Playwright test artifacts
+backend/staticfiles/
+frontend/playwright-report/
+frontend/test-results/

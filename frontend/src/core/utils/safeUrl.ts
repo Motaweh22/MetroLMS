@@ -1,3 +1,4 @@
+// eslint-disable-next-line no-control-regex -- Intentionally block ASCII control chars (0x00-0x1F, 0x7F) for XSS URL sanitization (BUG-006)
 const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
 
 /**

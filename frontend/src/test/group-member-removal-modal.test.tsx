@@ -346,7 +346,17 @@ describe('T-2.2.1: Upgraded Trainee Removal Modal with Per-Course Checkboxes (D-
     expect(handleClose).toHaveBeenCalledTimes(1);
     expect(handleConfirm).not.toHaveBeenCalled();
 
-    // Rerender when reopened to check reset
+    // Simulate parent closing and reopening modal to verify selection reset
+    rerender(
+      <RemoveMemberModal
+        isOpen={false}
+        onClose={handleClose}
+        member={mockMember}
+        group={mockGroupWithCourses}
+        onConfirm={handleConfirm}
+        initialCourses={mockCatalogCourses}
+      />
+    );
     rerender(
       <RemoveMemberModal
         isOpen={true}

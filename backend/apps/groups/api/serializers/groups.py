@@ -310,46 +310,115 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
         course_ids = [int(c["courseId"]) for c in courses if str(c["courseId"]).isdigit()]
         member_ids = [m.user_id for m in memberships]
 
-        # Bulk-fetch attempts, published lesson counts, and completed lessons (zero N+1)
+        # Bulk-fetch attempts, published lesson counts (main & refresher), and completed lessons (zero N+1)
         attempt_by_user_course: dict[tuple[int, int], tuple[int, int]] = {}
         lesson_count_by_pub: dict[int, int] = {}
-        completed_by_attempt: dict[int, int] = {}
+        refresher_info_by_pub: dict[int, tuple[set[int], set[str], int]] = {}
+        latest_pub_by_course: dict[int, int] = {}
+        completed_ids_by_attempt: dict[int, set[int]] = {}
+        refresher_done_by_attempt: dict[int, set[str]] = {}
 
-        if member_ids and course_ids:
-            from django.db.models import Count
-            from apps.courses.models import LessonItem
+        if course_ids:
+            from apps.courses.models import LessonItem, Module, PublishedCourseVersion
             from apps.learning.models import CourseAttempt, LessonProgress
 
-            attempts = (
-                CourseAttempt.objects.filter(
-                    enrollment__user_id__in=member_ids,
-                    enrollment__course_id__in=course_ids,
-                )
-                .values("id", "enrollment__user_id", "enrollment__course_id", "published_version_id")
-                .order_by("id")
-            )
             pub_ids: set[int] = set()
-            att_ids: list[int] = []
-            for a in attempts:
-                key = (a["enrollment__user_id"], a["enrollment__course_id"])
-                attempt_by_user_course[key] = (a["id"], a["published_version_id"])
-                pub_ids.add(a["published_version_id"])
-            att_ids = [v[0] for v in attempt_by_user_course.values()]
+            for pub_row in (
+                PublishedCourseVersion.objects.filter(course_id__in=course_ids)
+                .order_by("course_id", "-version_number")
+                .values("id", "course_id", "refresher_config_json")
+            ):
+                if pub_row["course_id"] not in latest_pub_by_course:
+                    latest_pub_by_course[pub_row["course_id"]] = pub_row["id"]
+                    pub_ids.add(pub_row["id"])
+
+            if member_ids:
+                attempts = (
+                    CourseAttempt.objects.filter(
+                        enrollment__user_id__in=member_ids,
+                        enrollment__course_id__in=course_ids,
+                    )
+                    .values(
+                        "id",
+                        "enrollment__user_id",
+                        "enrollment__course_id",
+                        "published_version_id",
+                        "refresher_completed_item_ids_json",
+                    )
+                    .order_by("id")
+                )
+                for a in attempts:
+                    key = (a["enrollment__user_id"], a["enrollment__course_id"])
+                    attempt_by_user_course[key] = (a["id"], a["published_version_id"])
+                    pub_ids.add(a["published_version_id"])
+                    raw_ref_done = a.get("refresher_completed_item_ids_json")
+                    if isinstance(raw_ref_done, list):
+                        refresher_done_by_attempt[a["id"]] = {
+                            str(x).strip() for x in raw_ref_done if str(x or "").strip()
+                        }
+                att_ids = [v[0] for v in attempt_by_user_course.values()]
+
+                if att_ids:
+                    for row in LessonProgress.objects.filter(
+                        course_attempt_id__in=att_ids, is_completed=True
+                    ).values("course_attempt_id", "lesson_item_id"):
+                        completed_ids_by_attempt.setdefault(row["course_attempt_id"], set()).add(row["lesson_item_id"])
 
             if pub_ids:
-                for row in (
-                    LessonItem.objects.filter(module__published_version_id__in=pub_ids)
-                    .values("module__published_version_id")
-                    .annotate(cnt=Count("id"))
+                pub_cfg_by_id: dict[int, dict | None] = {
+                    r["id"]: r["refresher_config_json"]
+                    for r in PublishedCourseVersion.objects.filter(id__in=pub_ids).values("id", "refresher_config_json")
+                }
+                mods_by_pub: dict[int, list[int]] = {}
+                for m_row in Module.objects.filter(published_version_id__in=pub_ids).values("id", "published_version_id"):
+                    mods_by_pub.setdefault(m_row["published_version_id"], []).append(m_row["id"])
+                lessons_by_pub: dict[int, list[tuple[int, int]]] = {}
+                for l_row in LessonItem.objects.filter(module__published_version_id__in=pub_ids).values(
+                    "id", "module_id", "module__published_version_id"
                 ):
-                    lesson_count_by_pub[row["module__published_version_id"]] = row["cnt"]
-            if att_ids:
-                for row in (
-                    LessonProgress.objects.filter(course_attempt_id__in=att_ids, is_completed=True)
-                    .values("course_attempt_id")
-                    .annotate(cnt=Count("id"))
-                ):
-                    completed_by_attempt[row["course_attempt_id"]] = row["cnt"]
+                    lessons_by_pub.setdefault(l_row["module__published_version_id"], []).append(
+                        (l_row["id"], l_row["module_id"])
+                    )
+                for pid in pub_ids:
+                    all_lessons = lessons_by_pub.get(pid, [])
+                    lesson_count_by_pub[pid] = len(all_lessons)
+                    cfg = pub_cfg_by_id.get(pid)
+                    if isinstance(cfg, dict) and bool(cfg.get("enabled")):
+                        ch_cfg = cfg.get("chapters") if isinstance(cfg.get("chapters"), dict) else {}
+                        it_cfg = cfg.get("items") if isinstance(cfg.get("items"), dict) else {}
+                        visible_pub_ids: set[int] = set()
+                        visible_mod_ids: set[int] = set()
+                        for mid in mods_by_pub.get(pid, []):
+                            ch_entry = ch_cfg.get(str(mid))
+                            if not (isinstance(ch_entry, dict) and ch_entry.get("isVisible") is False):
+                                visible_mod_ids.add(mid)
+                        for lid, mid in all_lessons:
+                            if mid not in visible_mod_ids:
+                                continue
+                            it_entry = it_cfg.get(str(lid))
+                            if not (isinstance(it_entry, dict) and it_entry.get("isVisible") is False):
+                                visible_pub_ids.add(lid)
+                        extra_item_ids: set[str] = set()
+                        for ex_ch in cfg.get("extraChapters") or []:
+                            if isinstance(ex_ch, dict):
+                                for x in ex_ch.get("items") or []:
+                                    if isinstance(x, dict) and x.get("id"):
+                                        extra_item_ids.add(str(x["id"]).strip())
+                        extra_by_ch = cfg.get("extraItemsByChapter")
+                        if isinstance(extra_by_ch, dict):
+                            for cid_str, ex_items in extra_by_ch.items():
+                                ch_entry = ch_cfg.get(str(cid_str))
+                                if isinstance(ch_entry, dict) and ch_entry.get("isVisible") is False:
+                                    continue
+                                if isinstance(ex_items, list):
+                                    for x in ex_items:
+                                        if isinstance(x, dict) and x.get("id"):
+                                            extra_item_ids.add(str(x["id"]).strip())
+                        refresher_info_by_pub[pid] = (
+                            visible_pub_ids,
+                            extra_item_ids,
+                            len(visible_pub_ids) + len(extra_item_ids),
+                        )
 
         trainee_metrics = []
         trainees_started = 0
@@ -357,10 +426,18 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
         total_completed_attempts = 0
         program_percent_sum = 0
 
-        course_stats: dict[int, dict[str, int]] = {
-            cid: {"started": 0, "completed": 0, "pct_sum": 0, "total_lessons": 0}
-            for cid in course_ids
-        }
+        course_stats: dict[int, dict[str, int]] = {}
+        for c in courses:
+            cid = int(c["courseId"])
+            is_rem = c.get("courseRole") == "reminder"
+            l_pub = latest_pub_by_course.get(cid)
+            default_tot = 0
+            if l_pub is not None:
+                if is_rem and l_pub in refresher_info_by_pub:
+                    default_tot = refresher_info_by_pub[l_pub][2]
+                else:
+                    default_tot = lesson_count_by_pub.get(l_pub, 0)
+            course_stats[cid] = {"started": 0, "completed": 0, "pct_sum": 0, "total_lessons": default_tot}
         core_course_ids = [int(c["courseId"]) for c in courses if c.get("courseRole") != "reminder" and str(c["courseId"]).isdigit()]
 
         for m in memberships:
@@ -374,11 +451,22 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
 
             for c in courses:
                 cid = int(c["courseId"])
+                is_rem = c.get("courseRole") == "reminder"
                 att_info = attempt_by_user_course.get((m.user_id, cid))
                 if att_info is not None:
                     att_id, pub_id = att_info
-                    tot_l = lesson_count_by_pub.get(pub_id, 0)
-                    done_l = min(tot_l, completed_by_attempt.get(att_id, 0)) if tot_l > 0 else 0
+                    completed_set = completed_ids_by_attempt.get(att_id, set())
+                    ref_done_set = refresher_done_by_attempt.get(att_id, set())
+                    if is_rem and pub_id in refresher_info_by_pub:
+                        visible_ids, extra_ids, tot_l = refresher_info_by_pub[pub_id]
+                        done_l = (
+                            min(tot_l, len(completed_set & visible_ids) + len(ref_done_set & extra_ids))
+                            if tot_l > 0
+                            else 0
+                        )
+                    else:
+                        tot_l = lesson_count_by_pub.get(pub_id, 0)
+                        done_l = min(tot_l, len(completed_set)) if tot_l > 0 else 0
                     if tot_l == 0:
                         pct = 0
                     elif done_l >= tot_l:
@@ -386,11 +474,11 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
                     else:
                         pct = min(99, (done_l * 100 + tot_l // 2) // tot_l)
                 else:
-                    tot_l = 0
+                    tot_l = course_stats[cid]["total_lessons"]
                     done_l = 0
                     pct = 0
 
-                if tot_l > course_stats[cid]["total_lessons"]:
+                if tot_l > 0 and course_stats[cid]["total_lessons"] == 0:
                     course_stats[cid]["total_lessons"] = tot_l
                 course_stats[cid]["pct_sum"] += pct
 
@@ -533,8 +621,13 @@ class GroupJoinRequestSerializer(serializers.ModelSerializer):
 class GroupResourceSerializer(serializers.ModelSerializer):
     trainingGroupId = serializers.IntegerField(source="training_group_id", read_only=True)
     meetingUrl = serializers.CharField(source="meeting_url", read_only=True)
+    url = serializers.CharField(source="meeting_url", read_only=True)
+    type = serializers.SerializerMethodField()
 
     class Meta:
         model = GroupResource
-        fields = ["id", "trainingGroupId", "provider", "title", "meetingUrl"]
+        fields = ["id", "trainingGroupId", "provider", "type", "title", "meetingUrl", "url"]
+
+    def get_type(self, obj: GroupResource) -> str:
+        return "link" if obj.provider == "other" else obj.provider
 

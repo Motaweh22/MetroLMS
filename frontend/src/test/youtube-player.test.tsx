@@ -137,12 +137,12 @@ describe('YouTubePlayer Stability & Controls Verification', () => {
       });
     });
 
-    // Advance 2 seconds during active playback
+    // Advance 3 seconds during active playback (matches YouTubePlayer 3000ms polling interval)
     mockPlayerInstance.getCurrentTime.mockReturnValue(2);
     mockPlayerInstance.getDuration.mockReturnValue(100);
 
     act(() => {
-      vi.advanceTimersByTime(2000);
+      vi.advanceTimersByTime(3000);
     });
 
     expect(onLocalProgressUpdate).toHaveBeenCalledWith('ITEM_YT_01', {
@@ -168,10 +168,10 @@ describe('YouTubePlayer Stability & Controls Verification', () => {
     expect(playerConstructorSpy).toHaveBeenCalledTimes(1);
     expect(mockPlayerInstance.destroy).not.toHaveBeenCalled();
 
-    // Advance another 2 seconds
+    // Advance another 3 seconds (matches YouTubePlayer 3000ms polling interval)
     mockPlayerInstance.getCurrentTime.mockReturnValue(4);
     act(() => {
-      vi.advanceTimersByTime(2000);
+      vi.advanceTimersByTime(3000);
     });
 
     expect(onLocalProgressUpdate).toHaveBeenCalledWith('ITEM_YT_01', {

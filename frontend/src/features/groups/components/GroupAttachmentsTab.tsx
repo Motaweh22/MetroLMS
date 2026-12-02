@@ -11,6 +11,7 @@ import { Alert } from '@/shared/ui/Alert';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { useToast } from '@/shared/ui/Toast';
 import { groupsApi } from '../services/groupsApi';
+import { isApprovalRequiredResponse } from '@/core/api/apiClient';
 import { formatMaterialDate } from '../utils/materialUtils';
 import { sanitizeSafeUrl } from '@/core/utils/safeUrl';
 import { isMeetingResource } from '../utils/meetingUtils';
@@ -77,10 +78,10 @@ export const GroupAttachmentsTab: React.FC<GroupAttachmentsTabProps> = ({
 
       const updatedResources = [...(group.resources || []), newAttachment];
       const updated = await groupsApi.updateGroup(groupId, { resources: updatedResources });
-      if ((updated as any)?.approvalRequired) {
+      if (isApprovalRequiredResponse(updated)) {
         setIsAddModalOpen(false);
         toast.info(
-          (updated as any).message ||
+          updated.message ||
             'تم إرسال طلب إضافة المرفق للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
         );
         return;
@@ -102,10 +103,10 @@ export const GroupAttachmentsTab: React.FC<GroupAttachmentsTabProps> = ({
     try {
       const updatedResources = (group.resources || []).filter((r) => r.id !== attachmentToDelete.id);
       const updated = await groupsApi.updateGroup(groupId, { resources: updatedResources });
-      if ((updated as any)?.approvalRequired) {
+      if (isApprovalRequiredResponse(updated)) {
         setAttachmentToDelete(null);
         toast.info(
-          (updated as any).message ||
+          updated.message ||
             'تم إرسال طلب حذف المرفق للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
         );
         return;

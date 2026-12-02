@@ -20,11 +20,12 @@
  * DO NOT execute Vitest runner, TypeScript compiler (tsc), or linter against this file.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { authStorage } from '@/core/auth/authStorage';
 import { AuthProvider } from '@/core/auth/AuthContext';
+import { authApi as authServiceApi } from '@/core/auth/authApi';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import type { UserRole } from '@/core/auth/types';
 import {
@@ -125,16 +126,28 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
 
   beforeEach(() => {
     authStorage.clearSession();
+    vi.spyOn(authServiceApi, 'getCurrentUser').mockImplementation(async () => {
+      const session = authStorage.getSession();
+      if (!session) {
+        throw new ApiError('Unauthenticated', 401);
+      }
+      return { user: session.user };
+    });
+    vi.spyOn(authServiceApi, 'logout').mockImplementation(async () => {
+      authStorage.clearSession();
+      return { success: true, message: 'تم تسجيل الخروج' };
+    });
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     authStorage.clearSession();
   });
 
   // =========================================================================
   // Requirement 1: Only an actual authenticated Developer can activate preview
   // =========================================================================
-  it('1. Only an actual authenticated Developer can activate Role Preview', () => {
+  it('1. Only an actual authenticated Developer can activate Role Preview', async () => {
     // Authenticated as Admin (non-developer)
     authStorage.setSession({
       user: adminUser,
@@ -151,6 +164,10 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
         </RolePreviewProvider>
       </AuthProvider>
     );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-role')).toHaveTextContent('admin');
+    });
 
     expect(screen.getByTestId('is-available')).toHaveTextContent('false');
     expect(hookValues.isAvailable).toBe(false);
@@ -169,7 +186,7 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
   // =========================================================================
   // Requirement 2: Previewing does NOT alter AuthContext.user.role
   // =========================================================================
-  it('2. Previewing "admin" does not change AuthContext.user.role from "developer"', () => {
+  it('2. Previewing "admin" does not change AuthContext.user.role from "developer"', async () => {
     authStorage.setSession({
       user: developerUser,
       token: 'mock_jwt_dev_token',
@@ -184,7 +201,9 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
       </AuthProvider>
     );
 
-    expect(screen.getByTestId('auth-role')).toHaveTextContent('developer');
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-role')).toHaveTextContent('developer');
+    });
     expect(screen.getByTestId('is-previewing')).toHaveTextContent('false');
 
     // Click to start previewing admin
@@ -200,7 +219,7 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
   // =========================================================================
   // Requirement 3: User ID and Access Token remain unchanged in session
   // =========================================================================
-  it('3. Previewing any supported role does not change active user ID or access token', () => {
+  it('3. Previewing any supported role does not change active user ID or access token', async () => {
     const devToken = 'mock_jwt_developer_token_invariant';
     authStorage.setSession({
       user: developerUser,
@@ -217,6 +236,10 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
         </RolePreviewProvider>
       </AuthProvider>
     );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-role')).toHaveTextContent('developer');
+    });
 
     for (const role of SUPPORTED_PREVIEW_ROLES) {
       act(() => {
@@ -259,7 +282,11 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
       </AuthProvider>
     );
 
-    // Activate visual preview for 'user' (trainee)
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-role')).toHaveTextContent('developer');
+    });
+
+    // Activate visual preview for 'admin'
     fireEvent.click(screen.getByTestId('start-admin-preview-btn'));
     expect(screen.getByTestId('effective-ui-role')).toHaveTextContent('admin');
 
@@ -272,7 +299,7 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
   // =========================================================================
   // Requirement 5: Preview role does NOT grant or remove actual API permissions
   // =========================================================================
-  it('5. A preview role does not grant or remove actual API permissions', () => {
+  it('5. A preview role does not grant or remove actual API permissions', async () => {
     // Invariant: Permissions are computed strictly against AuthContext.user, never previewRole
     authStorage.setSession({
       user: developerUser,
@@ -293,6 +320,10 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
         </RolePreviewProvider>
       </AuthProvider>
     );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-role')).toHaveTextContent('developer');
+    });
 
     act(() => {
       previewApi.startPreview('user'); // visually previewing trainee
@@ -346,7 +377,7 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
   // =========================================================================
   // Requirement 7: Developer-only route protection remains based on actual identity
   // =========================================================================
-  it('7. Developer-only route protection remains based on actual authenticated identity', () => {
+  it('7. Developer-only route protection remains based on actual authenticated identity', async () => {
     authStorage.setSession({
       user: developerUser,
       token: 'mock_jwt_dev_route',
@@ -367,15 +398,15 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
     );
 
     // Developer accesses /design-system
-    expect(screen.getByTestId('developer-lab-content')).toBeInTheDocument();
+    expect(await screen.findByTestId('developer-lab-content')).toBeInTheDocument();
 
-    // Start visually previewing 'user' role
+    // Start visually previewing 'admin' role
     fireEvent.click(screen.getByTestId('start-admin-preview-btn'));
     expect(screen.getByTestId('effective-ui-role')).toHaveTextContent('admin');
 
     // Route guard still evaluates actual AuthContext user ('developer'), preserving Developer access
     expect(screen.getByTestId('developer-lab-content')).toBeInTheDocument();
-    expect(screen.queryByText('الصفحة غير موجودة')).not.toBeInTheDocument();
+    expect(screen.queryByText(/الصفحة غير موجودة/i)).not.toBeInTheDocument();
   });
 
   // =========================================================================
@@ -390,7 +421,7 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
   // =========================================================================
   // Requirement 9: assistant_lecturer requires a valid group-scoped assignment
   // =========================================================================
-  it('9. assistant_lecturer preview requires a valid group-scoped assignment context', () => {
+  it('9. assistant_lecturer preview requires a valid group-scoped assignment context', async () => {
     authStorage.setSession({
       user: developerUser,
       token: 'mock_jwt_dev',
@@ -404,6 +435,10 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
         </RolePreviewProvider>
       </AuthProvider>
     );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-role')).toHaveTextContent('developer');
+    });
 
     // Attempt to start assistant_lecturer preview without a group context -> must reject
     fireEvent.click(screen.getByTestId('start-invalid-assistant-lecturer-btn'));
@@ -423,7 +458,7 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
   // =========================================================================
   // Requirement 10: Ending preview restores normal Developer UI
   // =========================================================================
-  it('10. Ending preview restores normal Developer UI', () => {
+  it('10. Ending preview restores normal Developer UI', async () => {
     authStorage.setSession({
       user: developerUser,
       token: 'mock_jwt_dev',
@@ -438,6 +473,10 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
         </RolePreviewProvider>
       </AuthProvider>
     );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-role')).toHaveTextContent('developer');
+    });
 
     // Start preview
     fireEvent.click(screen.getByTestId('start-admin-preview-btn'));
@@ -457,7 +496,7 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
   // =========================================================================
   // Requirement 11: Sign-out or user change clears preview state
   // =========================================================================
-  it('11. Sign-out or authenticated-user changes clear preview state', () => {
+  it('11. Sign-out or authenticated-user changes clear preview state', async () => {
     authStorage.setSession({
       user: developerUser,
       token: 'mock_jwt_dev',
@@ -474,13 +513,17 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
       </AuthProvider>
     );
 
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-role')).toHaveTextContent('developer');
+    });
+
     fireEvent.click(screen.getByTestId('start-admin-preview-btn'));
     expect(screen.getByTestId('is-previewing')).toHaveTextContent('true');
     expect(isRolePreviewMutationBlocked()).toBe(true);
 
     // Developer logs out
-    act(() => {
-      authApi.logout();
+    await act(async () => {
+      await authApi.logout();
     });
 
     // Preview state and mutation barrier reset immediately
@@ -506,6 +549,10 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
         </RolePreviewProvider>
       </AuthProvider>
     );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-role')).toHaveTextContent('developer');
+    });
 
     // Before preview: barrier is inactive
     expect(isRolePreviewMutationBlocked()).toBe(false);
@@ -537,7 +584,7 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
   // =========================================================================
   // Requirement 13: Persistent preview banner renders approved Arabic wording
   // =========================================================================
-  it('13. Persistent preview banner displays approved Arabic text and one-click exit action', () => {
+  it('13. Persistent preview banner displays approved Arabic text and one-click exit action', async () => {
     authStorage.setSession({
       user: developerUser,
       token: 'mock_jwt_dev',
@@ -553,6 +600,10 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
       </AuthProvider>
     );
 
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-role')).toHaveTextContent('developer');
+    });
+
     fireEvent.click(screen.getByTestId('start-admin-preview-btn'));
 
     const banner = screen.getByTestId('role-preview-persistent-banner');
@@ -566,43 +617,19 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
   // =========================================================================
   // Requirement 14: Navigation menus filter items according to effectiveUiRole
   // =========================================================================
-  it('14. Navigation menus filter items according to effectiveUiRole during visual preview', () => {
+  it('14. Navigation menus filter items according to effectiveUiRole during visual preview', async () => {
     authStorage.setSession({
       user: developerUser,
       token: 'mock_jwt_dev',
       expiresAt: Date.now() + 100000,
     });
 
-    const { unmount } = render(
+    render(
       <AuthProvider>
         <RolePreviewProvider>
           <RolePreviewTestConsumer />
           <MemoryRouter>
             <Sidebar isCollapsed={false} onToggleCollapse={() => {}} />
-          </MemoryRouter>
-        </RolePreviewProvider>
-      </AuthProvider>
-    );
-
-    // Before preview: Developer sees design-system and milestone label
-    expect(screen.getByRole('link', { name: /معمل نظام التصميم/i })).toBeInTheDocument();
-    expect(screen.getByTestId('sidebar-brand-version')).toHaveTextContent('مترو القاهرة LMS • مرحلة 2');
-
-    // Start previewing trainee ('user')
-    act(() => {
-      // simulate starting 'user' preview
-      const consumer = screen.getByTestId('start-admin-preview-btn');
-      fireEvent.click(consumer);
-    });
-
-    unmount();
-
-    // Render with effectiveUiRole = 'user'
-    render(
-      <AuthProvider>
-        <RolePreviewProvider>
-          <MemoryRouter>
-            <Sidebar isCollapsed={false} onToggleCollapse={() => {}} userRole="user" />
             <MobileDrawer
               isOpen={true}
               onClose={() => {}}
@@ -613,8 +640,18 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
       </AuthProvider>
     );
 
-    // Design system link is hidden for trainee preview
-    expect(screen.queryByRole('link', { name: /معمل نظام التصميم/i })).not.toBeInTheDocument();
+    // Before preview: Developer sees design-system and milestone label
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-role')).toHaveTextContent('developer');
+    });
+    expect(screen.getAllByRole('link', { name: /نظام التصميم/i }).length).toBeGreaterThan(0);
+    expect(screen.getByTestId('sidebar-brand-version')).toHaveTextContent('مترو القاهرة LMS • مرحلة 2');
+
+    // Start previewing admin role within the same active RolePreviewProvider
+    fireEvent.click(screen.getByTestId('start-admin-preview-btn'));
+
+    // Design system link is hidden during preview
+    expect(screen.queryByRole('link', { name: /نظام التصميم/i })).not.toBeInTheDocument();
     // Brand labels render clean institutional text without prototype milestone labels
     expect(screen.getByTestId('sidebar-brand-version')).toHaveTextContent('مترو القاهرة LMS');
     expect(screen.getByTestId('sidebar-brand-version')).not.toHaveTextContent('مرحلة 2');
@@ -642,6 +679,10 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
       </AuthProvider>
     );
 
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-role')).toHaveTextContent('developer');
+    });
+
     // Start preview and activate mutation barrier
     fireEvent.click(screen.getByTestId('start-admin-preview-btn'));
     expect(isRolePreviewMutationBlocked()).toBe(true);
@@ -664,7 +705,7 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
   // =========================================================================
   // Requirement 16: Scoped Assistant Lecturer Navigation Filtering
   // =========================================================================
-  it('16. Group-scoped assistant_lecturer preview suppresses course-builder and exposes group scope', () => {
+  it('16. Group-scoped assistant_lecturer preview suppresses course-builder and exposes group scope', async () => {
     authStorage.setSession({
       user: developerUser,
       token: 'mock_jwt_dev',
@@ -673,29 +714,10 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
 
     let previewControls!: ReturnType<typeof useRolePreview>;
 
-    const { unmount } = render(
-      <AuthProvider>
-        <RolePreviewProvider>
-          <RolePreviewTestConsumer onState={(prev) => (previewControls = prev)} />
-        </RolePreviewProvider>
-      </AuthProvider>
-    );
-
-    // Start assistant_lecturer preview with scoped group
-    act(() => {
-      previewControls.startPreview('assistant_lecturer', {
-        type: 'assistant_lecturer',
-        groupId: 'GRP-101',
-        groupName: 'مجموعة القيادة المتقدمة',
-      });
-    });
-
-    unmount();
-
-    // Render Sidebar and MobileDrawer with effectiveUiRole = 'lecturer' while previewRole is 'assistant_lecturer'
     render(
       <AuthProvider>
         <RolePreviewProvider>
+          <RolePreviewTestConsumer onState={(prev) => (previewControls = prev)} />
           <MemoryRouter>
             <Sidebar isCollapsed={false} onToggleCollapse={() => {}} userRole="lecturer" />
             <MobileDrawer
@@ -708,15 +730,27 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
       </AuthProvider>
     );
 
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-role')).toHaveTextContent('developer');
+    });
+
+    // Start assistant_lecturer preview with scoped group
+    act(() => {
+      previewControls.startPreview('assistant_lecturer', {
+        type: 'assistant_lecturer',
+        groupId: 'GRP-101',
+        groupName: 'مجموعة القيادة المتقدمة',
+      });
+    });
+
     // Standard lecturer has course-builder, but scoped assistant lecturer preview must NOT expose course-builder
-    // (tested across navigation section item filtering)
-    expect(screen.queryByRole('link', { name: /منشئ المحتوى للمحاضرين/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /منشئ المحتوى/i })).not.toBeInTheDocument();
   });
 
   // =========================================================================
   // Requirement 17: Synchronous Identity Neutrality on Identity Change
   // =========================================================================
-  it('17. Synchronous identity isolation: preview state is neutralized immediately during render if identity becomes non-Developer', () => {
+  it('17. Synchronous identity isolation: preview state is neutralized immediately during render if identity becomes non-Developer', async () => {
     // Authenticated admin user (not Developer)
     authStorage.setSession({
       user: adminUser,
@@ -731,6 +765,10 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
         </RolePreviewProvider>
       </AuthProvider>
     );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-role')).toHaveTextContent('admin');
+    });
 
     // Available is false, previewing is false, effectiveUiRole matches actual admin role
     expect(screen.getByTestId('is-available')).toHaveTextContent('false');

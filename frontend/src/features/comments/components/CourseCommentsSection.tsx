@@ -19,6 +19,7 @@ export interface CourseCommentsSectionProps {
   courseLecturerId?: string;
   courseCoLecturers?: string[];
   isInstructor?: boolean;
+  isRefresher?: boolean;
   theme?: 'light' | 'dark';
   className?: string;
 }
@@ -31,6 +32,7 @@ export const CourseCommentsSection: React.FC<CourseCommentsSectionProps> = ({
   courseLecturerId,
   courseCoLecturers,
   isInstructor,
+  isRefresher = false,
   theme = 'light',
   className = '',
 }) => {
@@ -60,7 +62,7 @@ export const CourseCommentsSection: React.FC<CourseCommentsSectionProps> = ({
     setIsLoading(true);
     setError(null);
     try {
-      const data = await commentsApi.getCourseComments(courseId);
+      const data = await commentsApi.getCourseComments(courseId, { isRefresher });
       setComments(data);
     } catch (err: unknown) {
       const message =
@@ -73,7 +75,7 @@ export const CourseCommentsSection: React.FC<CourseCommentsSectionProps> = ({
     } finally {
       setIsLoading(false);
     }
-  }, [courseId]);
+  }, [courseId, isRefresher]);
 
   useEffect(() => {
     fetchComments();
@@ -157,7 +159,7 @@ export const CourseCommentsSection: React.FC<CourseCommentsSectionProps> = ({
     setIsSubmitting(true);
 
     try {
-      const created = await commentsApi.createComment(courseId, trimmed);
+      const created = await commentsApi.createComment(courseId, trimmed, { isRefresher });
       // Prepend the new comment to the list
       setComments((prev) => [created, ...prev]);
       setNewCommentText('');

@@ -10,6 +10,7 @@ import { Alert } from '@/shared/ui/Alert';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { useToast } from '@/shared/ui/Toast';
 import { groupsApi } from '../services/groupsApi';
+import { isApprovalRequiredResponse } from '@/core/api/apiClient';
 import {
   type MeetingPlatform,
   MEETING_PLATFORMS,
@@ -112,10 +113,10 @@ export const GroupMeetingsTab: React.FC<GroupMeetingsTabProps> = ({
         resources: updatedResources,
       });
 
-      if ((updated as any)?.approvalRequired) {
+      if (isApprovalRequiredResponse(updated)) {
         setIsAddModalOpen(false);
         toast.info(
-          (updated as any).message ||
+          updated.message ||
             'تم إرسال طلب جدولة اللقاء للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
         );
         return;
@@ -145,10 +146,10 @@ export const GroupMeetingsTab: React.FC<GroupMeetingsTabProps> = ({
         resources: updatedResources,
       });
 
-      if ((updated as any)?.approvalRequired) {
+      if (isApprovalRequiredResponse(updated)) {
         setMeetingToDelete(null);
         toast.info(
-          (updated as any).message ||
+          updated.message ||
             'تم إرسال طلب حذف اللقاء للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
         );
         return;

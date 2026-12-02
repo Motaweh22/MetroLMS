@@ -19,12 +19,13 @@ export const learningApi = {
    */
   async getCourseProgress(
     courseId: string,
-    options?: { attemptId?: string; groupId?: string; cycleId?: string }
+    options?: { attemptId?: string; groupId?: string; cycleId?: string; version?: 'refresher' }
   ): Promise<CourseProgressResponse> {
     const params = new URLSearchParams();
     if (options?.attemptId) params.set('attemptId', options.attemptId);
     if (options?.groupId) params.set('groupId', options.groupId);
     if (options?.cycleId) params.set('cycleId', options.cycleId);
+    if (options?.version) params.set('version', options.version);
     const queryString = params.toString() ? `?${params.toString()}` : '';
 
     return apiClient<CourseProgressResponse>(
@@ -56,13 +57,36 @@ export const learningApi = {
    */
   async completeLesson(
     courseId: string,
-    payload: CompleteLessonPayload
+    payload: CompleteLessonPayload & { version?: 'refresher' }
   ): Promise<CompleteLessonResponse> {
     return apiClient<CompleteLessonResponse>(
       `/api/courses/${encodeURIComponent(courseId)}/items/${encodeURIComponent(payload.itemId)}/complete`,
       {
         method: 'POST',
         body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  /**
+   * Submit quiz answers for authoritative server-side grading (BUG-010/BUG-012)
+   */
+  async submitQuiz(
+    courseId: string,
+    lessonId: string,
+    answers: Record<string, string | number>
+  ): Promise<{
+    lessonItemId: string;
+    scorePercent: number;
+    passingScore: number;
+    passed: boolean;
+    progress?: CompleteLessonResponse['progress'];
+  }> {
+    return apiClient(
+      `/api/courses/${encodeURIComponent(courseId)}/lessons/${encodeURIComponent(lessonId)}/quiz/submit`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ answers }),
       }
     );
   },

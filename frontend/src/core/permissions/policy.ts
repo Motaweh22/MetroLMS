@@ -641,7 +641,7 @@ export const READ_ONLY_CAPABILITIES: ReadonlySet<SystemCapability> = new Set([
   'audit.view',
   'transcripts.view',
   'comments.moderate',
-] as any);
+] as SystemCapability[]);
 
 /**
  * Checks whether a capability is classified as read-only / non-mutating.
@@ -1331,7 +1331,8 @@ export function evaluatePermission(
 
   const isOverrideGranted = Boolean(
     override &&
-    (override.granted?.includes(capability) || (override as any).grantedPermissions?.includes(capability))
+    (override.granted?.includes(capability) ||
+      (override as typeof override & { grantedPermissions?: SystemCapability[] }).grantedPermissions?.includes(capability))
   );
 
   const isReadOnly = isReadOnlyCapability(capability);
@@ -1388,7 +1389,10 @@ export function evaluatePermission(
       };
     }
 
-    const grantedList = override.granted || (override as any).grantedPermissions || [];
+    const grantedList =
+      override.granted ||
+      (override as typeof override & { grantedPermissions?: SystemCapability[] }).grantedPermissions ||
+      [];
     if (grantedList.includes(capability)) {
       isGranted = true;
       source = 'user_override';

@@ -7,6 +7,7 @@ import { Alert } from '@/shared/ui/Alert';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { useToast } from '@/shared/ui/Toast';
 import { commentsApi } from '../services/commentsApi';
+import { isApprovalRequiredResponse } from '@/core/api/apiClient';
 import { coursesApi } from '@/features/courses/services/coursesApi';
 import type {
   CourseComment,
@@ -144,16 +145,16 @@ export const CommentModerationPage: React.FC = () => {
     setIsActionInProgress(true);
     try {
       const res = await commentsApi.ignoreCommentReport(comment.id);
-      if ((res as any)?.approvalRequired) {
+      if (isApprovalRequiredResponse(res)) {
         setPendingApprovalNotice({
-          requestId: (res as any).requestId || 'REQ-UNKNOWN',
+          requestId: res.requestId || 'REQ-UNKNOWN',
           message:
-            (res as any).message ||
+            res.message ||
             'تم إرسال طلب تجاهل البلاغ للاعتماد بنجاح؛ العملية بانتظار موافقة مدير النظام.',
           actionLabel: `طلب تجاهل بلاغ تعليق (${comment.id})`,
         });
         toast.info(
-          `تم إرسال طلب تجاهل البلاغ للاعتماد (رقم الطلب: ${(res as any).requestId})؛ يظل البلاغ في قائمة المراجعة حتى الاعتماد.`
+          `تم إرسال طلب تجاهل البلاغ للاعتماد (رقم الطلب: ${res.requestId})؛ يظل البلاغ في قائمة المراجعة حتى الاعتماد.`
         );
       } else {
         toast.success('تم تجاهل البلاغ بنجاح وحفظ التعليق ضمن نقاشات المقرر.');

@@ -21,6 +21,7 @@ from apps.learning.services.learning_service import (
     enroll_user_in_course,
     get_active_attempt_for_user,
     mark_lesson_complete,
+    mark_refresher_extra_item_complete,
     record_lesson_activity,
     revoke_group_enrollment_grant,
     start_new_attempt,
@@ -42,6 +43,40 @@ def _safe_non_neg_int(val: object, default: int = 0) -> int:
         return max(0, int(float(str(val).strip())))
     except (TypeError, ValueError):
         return default
+
+
+def _resolve_user_course_role(user, course: Course, group_id: int | None = None) -> str:
+    """Resolve whether a course is assigned to the user as 'reminder' or 'core' in active groups."""
+    if getattr(course, "course_type", "main") == "reminder":
+        return "reminder"
+    from apps.groups.models import GroupCourseAssignment, GroupMembership
+
+    member_group_ids = list(
+        GroupMembership.objects.filter(
+            user=user,
+            training_group__is_archived=False,
+        ).values_list("training_group_id", flat=True)
+    )
+    if not member_group_ids:
+        return "core"
+
+    qs = GroupCourseAssignment.objects.filter(
+        course=course,
+        group_renewal_cycle__training_group_id__in=member_group_ids,
+        group_renewal_cycle__cycle_status__in=["Active", "active", "Scheduled", "scheduled"],
+    )
+    if group_id is not None and group_id in member_group_ids:
+        qs = qs.filter(group_renewal_cycle__training_group_id=group_id)
+
+    roles = list(qs.order_by("-id").values_list("course_role", flat=True))
+    if not roles:
+        return "core"
+    if group_id is not None:
+        return "reminder" if roles[0] == "reminder" else "core"
+    # If all active group assignments for this course are reminder (or latest is reminder without a core override)
+    if all(r == "reminder" for r in roles):
+        return "reminder"
+    return "core"
 
 
 class MyEnrollmentsView(APIView):
@@ -80,6 +115,7 @@ class MyEnrollmentsView(APIView):
                     "enrollmentId": str(enr.id),
                     "courseId": str(enr.course_id),
                     "userId": str(enr.user_id),
+                    "courseRole": _resolve_user_course_role(request.user, enr.course),
                     "latestProgress": prog,
                     "progress": {
                         "overallProgressPercentage": pct,
@@ -368,6 +404,12 @@ class CourseProgressView(APIView):
             return error_response("RESOURCE_NOT_FOUND", "المورد المطلوب غير موجود أو تم نقله.", status.HTTP_404_NOT_FOUND)
         raw_attempt = request.query_params.get("attemptId")
         attempt_id = _parse_pos_int(raw_attempt)
+        group_id = _parse_pos_int(request.query_params.get("groupId"))
+        is_refresher = (
+            str(request.query_params.get("version") or "").strip().lower() == "refresher"
+            or str(request.query_params.get("refresher") or "").strip().lower() in {"true", "1"}
+        )
+        resolved_role = _resolve_user_course_role(request.user, course, group_id=group_id)
         try:
             attempt = get_active_attempt_for_user(user=request.user, course=course, attempt_id=attempt_id)
         except LearningDomainError as exc:
@@ -380,15 +422,18 @@ class CourseProgressView(APIView):
                             "totalLessons": 0,
                             "completedItemIds": [],
                             "accessMode": "review_only",
+                            "courseRole": resolved_role,
                         },
                         "lessons": [],
                     }
                 )
             return error_response(exc.code, exc.message, exc.status_code)
         lessons = LessonProgress.objects.filter(course_attempt=attempt).order_by("lesson_item_id")
+        progress_payload = compute_course_progress(attempt, is_refresher=is_refresher)
+        progress_payload["courseRole"] = resolved_role
         return success_response(
             {
-                "progress": compute_course_progress(attempt),
+                "progress": progress_payload,
                 "lessons": LessonProgressSerializer(lessons, many=True).data,
             }
         )
@@ -399,15 +444,30 @@ class LessonActivityView(APIView):
 
     permission_classes = [IsAuthenticated]
 
-    def post(self, request: Request, course_id: int, lesson_id: int):
+    def post(self, request: Request, course_id: int, lesson_id: str):
         course = Course.objects.filter(pk=course_id).first()
         if course is None:
             return error_response("RESOURCE_NOT_FOUND", "المورد المطلوب غير موجود أو تم نقله.", status.HTTP_404_NOT_FOUND)
+        if not str(lesson_id).isdigit():
+            return success_response(
+                {
+                    "lessonProgress": {
+                        "lessonItemId": str(lesson_id),
+                        "isCompleted": False,
+                        "lastPositionSeconds": _safe_non_neg_int(request.data.get("lastPositionSeconds", 0)),
+                        "furthestWatchedSeconds": _safe_non_neg_int(request.data.get("furthestWatchedSeconds", 0)),
+                        "eligibleViewingSeconds": 0,
+                        "watchCount": 0,
+                    },
+                    "progress": None,
+                }
+            )
+        lesson_id_int = int(lesson_id)
         try:
             lp, progress = record_lesson_activity(
                 user=request.user,
                 course=course,
-                lesson_item_id=lesson_id,
+                lesson_item_id=lesson_id_int,
                 last_position_seconds=_safe_non_neg_int(request.data.get("lastPositionSeconds", 0)),
                 furthest_watched_seconds=_safe_non_neg_int(request.data.get("furthestWatchedSeconds", 0)),
                 eligible_delta_seconds=_safe_non_neg_int(request.data.get("eligibleDeltaSeconds", 0)),
@@ -456,12 +516,37 @@ class LessonCompleteView(APIView):
 
     permission_classes = [IsAuthenticated]
 
-    def post(self, request: Request, course_id: int, lesson_id: int):
+    def post(self, request: Request, course_id: int, lesson_id: str):
         course = Course.objects.filter(pk=course_id).first()
         if course is None:
             return error_response("RESOURCE_NOT_FOUND", "المورد المطلوب غير موجود أو تم نقله.", status.HTTP_404_NOT_FOUND)
+        if not str(lesson_id).isdigit():
+            try:
+                progress = mark_refresher_extra_item_complete(
+                    user=request.user,
+                    course=course,
+                    item_id=str(lesson_id),
+                )
+            except LearningDomainError as exc:
+                return error_response(exc.code, exc.message, exc.status_code)
+            return success_response(
+                {
+                    "lessonProgress": {
+                        "lessonItemId": str(lesson_id),
+                        "isCompleted": True,
+                    },
+                    "progress": progress,
+                }
+            )
+        is_refresher = (
+            str(request.data.get("version") or request.query_params.get("version") or "").strip().lower() == "refresher"
+            or bool(request.data.get("isRefresher"))
+        )
         try:
-            lp, progress = mark_lesson_complete(user=request.user, course=course, lesson_item_id=lesson_id)
+            lp, progress = mark_lesson_complete(user=request.user, course=course, lesson_item_id=int(lesson_id))
+            if is_refresher:
+                attempt = get_active_attempt_for_user(user=request.user, course=course)
+                progress = compute_course_progress(attempt, is_refresher=True)
         except LearningDomainError as exc:
             return error_response(exc.code, exc.message, exc.status_code)
         return success_response({"lessonProgress": LessonProgressSerializer(lp).data, "progress": progress})

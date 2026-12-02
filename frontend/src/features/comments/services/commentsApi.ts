@@ -65,13 +65,15 @@ export const commentsApi = {
    */
   async getCourseComments(
     courseId: string,
-    options?: RequestOptions
+    options?: RequestOptions & { isRefresher?: boolean }
   ): Promise<CourseComment[]> {
+    const { isRefresher, ...reqOptions } = options || {};
+    const qs = isRefresher ? '?version=refresher' : '';
     const res = await apiClient<CourseComment[] | { comments: CourseComment[] }>(
-      `/api/courses/${courseId}/comments`,
+      `/api/courses/${courseId}/comments${qs}`,
       {
         method: 'GET',
-        ...options,
+        ...reqOptions,
       }
     );
     return Array.isArray(res) ? res : res?.comments || [];
@@ -83,14 +85,19 @@ export const commentsApi = {
   async createComment(
     courseId: string,
     text: string,
-    options?: RequestOptions
+    options?: RequestOptions & { isRefresher?: boolean }
   ): Promise<CourseComment> {
+    const { isRefresher, ...reqOptions } = options || {};
     const res = await apiClient<CourseComment | { comment: CourseComment }>(
       `/api/courses/${courseId}/comments`,
       {
         method: 'POST',
-        body: JSON.stringify({ text, body: text }),
-        ...options,
+        body: JSON.stringify({
+          text,
+          body: text,
+          ...(isRefresher ? { version: 'refresher', isRefresher: true } : {}),
+        }),
+        ...reqOptions,
       }
     );
     return 'comment' in res ? res.comment : res;

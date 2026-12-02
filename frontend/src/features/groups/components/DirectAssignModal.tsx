@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import type { TrainingGroup } from '@/core/groups/types';
 import type { CandidateTraineeDTO } from '@/core/groups/dtos';
 import { groupsApi } from '../services/groupsApi';
+import { isApprovalRequiredResponse } from '@/core/api/apiClient';
 import { Modal } from '@/shared/ui/Modal';
 import { Button } from '@/shared/ui/Button';
 import { Badge } from '@/shared/ui/Badge';
@@ -133,9 +134,9 @@ export const DirectAssignModal: React.FC<DirectAssignModalProps> = ({
     try {
       const traineeIds = Array.from(selectedIds);
       const res = await groupsApi.addGroupMembers(group.id, traineeIds);
-      if ((res as any)?.approvalRequired) {
+      if (isApprovalRequiredResponse(res)) {
         toast.info(
-          (res as any).message ||
+          res.message ||
             'تم إرسال طلب إضافة المتدربين للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
         );
         onClose();

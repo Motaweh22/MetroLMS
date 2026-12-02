@@ -271,7 +271,7 @@ export function useStagedEditsAutosave({
         return null;
       }
     },
-    [courseId, maxRetries, onSaveSuccess, onSaveError, onConflictDetected]
+    [courseId, adminId, maxRetries, onSaveSuccess, onSaveError, onConflictDetected]
   );
 
   /**

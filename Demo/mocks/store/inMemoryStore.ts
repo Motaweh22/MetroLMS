@@ -3589,8 +3589,8 @@ class InMemoryStore {
         : null);
 
     const now = new Date();
-    const groupStart = new Date(targetCycle ? targetCycle.startDateTime : group.startDateTime);
-    const groupDeadline = new Date(targetCycle ? targetCycle.deadlineDateTime : group.deadlineDateTime);
+    const groupStart = new Date((targetCycle ? targetCycle.startDateTime : group.startDateTime) || '');
+    const groupDeadline = new Date((targetCycle ? targetCycle.deadlineDateTime : group.deadlineDateTime) || '');
 
     let status: 'active' | 'scheduled' | 'expired' = 'active';
     if (now.getTime() < groupStart.getTime()) status = 'scheduled';
@@ -3605,7 +3605,7 @@ class InMemoryStore {
       const effective = getEffectiveCourseSettings(group, assignment, now, targetCycle);
       const totalLessons = course ? this.getCourseItems(course.id).length : 0;
       const timeRemaining = formatRemainingTime(
-        effective.deadlineDateTime,
+        effective.deadlineDateTime ?? '',
         effective.startDateTime,
         effective.status,
         now
@@ -3737,7 +3737,7 @@ class InMemoryStore {
           notStarted: !isStarted,
           status: ac.effective.status,
           startDateTime: ac.effective.startDateTime,
-          deadlineDateTime: ac.effective.deadlineDateTime,
+          deadlineDateTime: ac.effective.deadlineDateTime ?? '',
           now,
         });
 
@@ -3758,7 +3758,7 @@ class InMemoryStore {
           started: isStarted,
           lastActivityAt,
           status: ac.effective.status,
-          effectiveDeadline: ac.effective.deadlineDateTime,
+          effectiveDeadline: ac.effective.deadlineDateTime ?? '',
           effectivePolicy: ac.effective.postDeadlinePolicy,
           needsAttention: attention.needsAttention,
           attentionReason: attention.reason,
@@ -3921,7 +3921,7 @@ class InMemoryStore {
       status,
       statusLabelAr: statusLabels[status] || status,
       timeRemainingText: formatRemainingTime(
-        targetCycle ? targetCycle.deadlineDateTime : group.deadlineDateTime,
+        (targetCycle ? targetCycle.deadlineDateTime : group.deadlineDateTime) ?? '',
         targetCycle ? targetCycle.startDateTime : group.startDateTime,
         status,
         now
@@ -6459,27 +6459,6 @@ class InMemoryStore {
   }
 
   /**
-   * Resolve the next sequential numbered name for an archived group that has attached files
-   * in "المواد المرفقة" (e.g. "<Original Name> 1", "<Original Name> 2", "<Original Name> 3").
-   */
-  private resolveNextArchivedGroupNameWithAttachments(
-    baseName: string,
-    excludeGroupId?: string
-  ): string {
-    const cleanBase = baseName.trim();
-    const existingNames = new Set(
-      this.groups
-        .filter((g) => !excludeGroupId || g.id.toLowerCase() !== excludeGroupId.toLowerCase())
-        .map((g) => g.name.trim().toLowerCase())
-    );
-    let seq = 1;
-    while (existingNames.has(`${cleanBase} ${seq}`.toLowerCase())) {
-      seq++;
-    }
-    return `${cleanBase} ${seq}`;
-  }
-
-  /**
    * Create a new training group with an initial baseline renewal cycle (Cycle 1).
    */
   public createGroup(dto: CreateGroupRequestDTO, actor?: { id: string; role?: UserRole }): TrainingGroup {
@@ -6668,7 +6647,7 @@ class InMemoryStore {
     if (dto.startDateTime || dto.deadlineDateTime) {
       const newStart = dto.startDateTime || group.startDateTime;
       const newDeadline = dto.deadlineDateTime || group.deadlineDateTime;
-      const dateVal = validateDateRange(newStart, newDeadline);
+      const dateVal = validateDateRange(newStart, newDeadline ?? '');
       if (!dateVal.isValid) {
         throw new MockStoreError(dateVal.error || 'نطاق التاريخ غير صالح', 422);
       }
@@ -7639,10 +7618,12 @@ class InMemoryStore {
       const intervalDays =
         group.renewalSchedule.renewalIntervalDays ?? group.renewalSchedule.intervalDays!;
       try {
-        group.renewalSchedule.nextScheduledRenewalDate = calculateNextRenewalDate(
-          newCycle.deadlineDateTime,
-          intervalDays
-        );
+        if (newCycle.deadlineDateTime) {
+          group.renewalSchedule.nextScheduledRenewalDate = calculateNextRenewalDate(
+            newCycle.deadlineDateTime,
+            intervalDays
+          );
+        }
       } catch {
         // ignore
       }
@@ -7810,6 +7791,7 @@ class InMemoryStore {
   ): {
     renewed: boolean;
     cycle?: GroupRenewalCycle;
+    group?: TrainingGroup;
     successorGroup?: TrainingGroup;
     archivedGroup?: TrainingGroup;
   } {
@@ -10103,7 +10085,7 @@ class InMemoryStore {
       timeStatusLabelAr: metrics?.statusLabelAr || 'نشطة',
       enrollmentPolicy: group.enrollmentPolicy || 'open',
       startDateTime: group.startDateTime,
-      deadlineDateTime: group.deadlineDateTime,
+      deadlineDateTime: group.deadlineDateTime ?? '',
       timeRemainingText: metrics?.timeRemainingText || '',
       totalCoursesCount: group.courses ? group.courses.length : 0,
       totalTraineesCount: totalTrainees,
@@ -14769,7 +14751,7 @@ class InMemoryStore {
     return {
       courseId: course.id,
       courseTitle: course.title,
-      lecturerId: course.lecturerId,
+      lecturerId: course.lecturerId ?? '',
       lecturerName: course.lecturerName || 'محاضر معتمد',
       totalEnrolled,
       completedCount,
@@ -14955,7 +14937,9 @@ class InMemoryStore {
       isOverride: boolean;
     }> = [];
 
-    const lecturerIds = [course.lecturerId, ...(course.coLecturers || [])].filter(Boolean);
+    const lecturerIds = [course.lecturerId, ...(course.coLecturers || [])].filter(
+      (id): id is string => Boolean(id)
+    );
     for (const lid of lecturerIds) {
       const u = this.getManagedUserById(lid);
       if (u && u.phone) {

@@ -17,6 +17,7 @@ from apps.governance.models import AuditLogEntry, PendingApprovalRequest
 from apps.governance.services.governance_service import (
     ApprovalAlreadyDecidedError,
     ApprovalNotFoundError,
+    UnsupportedApprovalActionError,
     create_pending_approval,
     decide_pending_approval,
 )
@@ -34,8 +35,14 @@ class ApprovalListView(APIView):
         return [IsAuthenticated()]
 
     def get(self, request: Request):
-        qs = PendingApprovalRequest.objects.all().order_by("-created_at")
-        return success_response({"approvals": PendingApprovalRequestSerializer(qs, many=True).data})
+        from shared.db import slice_optional_pagination
+
+        qs = PendingApprovalRequest.objects.all().order_by("-created_at", "-id")
+        items, pagination_meta = slice_optional_pagination(qs, request, default_page_size=50, max_page_size=200)
+        payload = {"approvals": PendingApprovalRequestSerializer(items, many=True).data}
+        if pagination_meta is not None:
+            payload["pagination"] = pagination_meta
+        return success_response(payload)
 
     def post(self, request: Request):
         if request.user.role_id not in {"assistant_admin", "admin", "super_admin", "developer"}:
@@ -117,14 +124,21 @@ class ApprovalDecisionView(APIView):
             return error_response("RESOURCE_NOT_FOUND", "المورد المطلوب غير موجود أو تم نقله.", status.HTTP_404_NOT_FOUND)
         except ApprovalAlreadyDecidedError as exc:
             return error_response("ALREADY_DECIDED", str(exc), status.HTTP_409_CONFLICT)
+        except UnsupportedApprovalActionError as exc:
+            return error_response("UNSUPPORTED_APPROVAL_ACTION", str(exc), status.HTTP_422_UNPROCESSABLE_ENTITY)
 
         if str(updated.requested_by_id or "").isdigit() and int(updated.requested_by_id) != request.user.id:
             requester = User.objects.filter(pk=int(updated.requested_by_id), status="Active").first()
             if requester is not None:
-                is_approved = updated.execution_status == "Executed"
+                if updated.execution_status == "Executed":
+                    notif_title = "تمت الموافقة وتنفيذ طلب الاعتماد"
+                elif updated.execution_status == "ExecutionFailed":
+                    notif_title = "تعذر تنفيذ طلب الاعتماد بعد الموافقة"
+                else:
+                    notif_title = "تم رفض طلب الاعتماد"
                 send_notification(
                     user=requester,
-                    title="تمت الموافقة على طلب الاعتماد" if is_approved else "تم رفض طلب الاعتماد",
+                    title=notif_title,
                     body=f"بتّ «{request.user.full_name}» في طلبك ({updated.action_type}).",
                     notif_type="general_alert",
                     target_url="/approvals",
@@ -136,6 +150,14 @@ class ApprovalDecisionView(APIView):
                         "actorRole": request.user.role_id,
                     },
                 )
+
+        if updated.execution_status == "ExecutionFailed":
+            return error_response(
+                "APPROVAL_EXECUTION_FAILED",
+                "تعذر تنفيذ العملية المطلوبة على السجل المستهدف؛ تم تسجيل الحالة كفشل في التنفيذ.",
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                extra={"approval": PendingApprovalRequestSerializer(updated).data},
+            )
 
         return success_response({"approval": PendingApprovalRequestSerializer(updated).data})
 

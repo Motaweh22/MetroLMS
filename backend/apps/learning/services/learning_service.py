@@ -91,7 +91,7 @@ def _sync_unsealed_attempt_to_latest_published_version(attempt: CourseAttempt, c
     attempt.save(update_fields=["published_version"])
 
 
-def compute_course_progress(attempt: CourseAttempt) -> dict:
+def compute_course_progress(attempt: CourseAttempt, *, is_refresher: bool = False) -> dict:
     """Compute D-12 integer rounded progress with strict 100% gate (never persisted, OD-PF-02)."""
     pub_lessons = list(
         LessonItem.objects.select_related("module")
@@ -182,6 +182,59 @@ def compute_course_progress(attempt: CourseAttempt) -> dict:
             # Half-up integer rounding matching Math.round((completed / total) * 100), capped at 99
             percent = min(99, (completed * 100 + total // 2) // total)
 
+    # Include completed refresher-only extra items (e.g. ITEM_...) stored on CourseAttempt
+    raw_ref_done = getattr(attempt, "refresher_completed_item_ids_json", None)
+    completed_ref_extra_ids: set[str] = set()
+    if isinstance(raw_ref_done, list):
+        for ref_item_id in raw_ref_done:
+            ref_key = str(ref_item_id or "").strip()
+            if not ref_key:
+                continue
+            completed_ref_extra_ids.add(ref_key)
+            if ref_key not in completed_ids:
+                completed_ids.append(ref_key)
+            if ref_key not in items_progress:
+                items_progress[ref_key] = {
+                    "itemId": ref_key,
+                    "completed": True,
+                    "lastPositionSeconds": 0,
+                    "furthestWatchedSeconds": 0,
+                    "eligibleViewingSeconds": 0,
+                    "updatedAt": "",
+                }
+
+    # When computing progress in Refresher context, base total/completed/percent strictly on refresher items
+    if is_refresher:
+        pub_ver = attempt.published_version
+        cfg = getattr(pub_ver, "refresher_config_json", None)
+        if isinstance(cfg, dict) and bool(cfg.get("enabled")):
+            ch_cfg = cfg.get("chapters") if isinstance(cfg.get("chapters"), dict) else {}
+            it_cfg = cfg.get("items") if isinstance(cfg.get("items"), dict) else {}
+            visible_pub_ids: set[int] = set()
+            for l_obj in pub_lessons:
+                ch_entry = ch_cfg.get(str(l_obj.module_id))
+                if isinstance(ch_entry, dict) and ch_entry.get("isVisible") is False:
+                    continue
+                it_entry = it_cfg.get(str(l_obj.id))
+                if isinstance(it_entry, dict) and it_entry.get("isVisible") is False:
+                    continue
+                visible_pub_ids.add(l_obj.id)
+            valid_extra_ids = _get_valid_refresher_extra_item_ids(pub_ver, pub_ver.course)
+            completed_pub_set = {
+                int(k)
+                for k, v in items_progress.items()
+                if str(k).isdigit() and v.get("completed") and int(k) in visible_pub_ids
+            }
+            total = len(visible_pub_ids) + len(valid_extra_ids)
+            completed = len(completed_pub_set) + len(completed_ref_extra_ids & valid_extra_ids)
+            if total == 0:
+                percent = 0
+            elif completed >= total:
+                completed = total
+                percent = 100
+            else:
+                percent = min(99, (completed * 100 + total // 2) // total)
+
     return {
         "attemptId": attempt.id,
         "publishedVersionId": attempt.published_version_id,
@@ -196,6 +249,62 @@ def compute_course_progress(attempt: CourseAttempt) -> dict:
         "lastWatchedItemId": last_watched_item_id,
         "lastWatchedLessonTitle": last_watched_lesson_title,
     }
+
+
+def _get_valid_refresher_extra_item_ids(published_version: PublishedCourseVersion, course: Course) -> set[str]:
+    """Collect valid refresher-only extra item IDs from published version (or draft fallback)."""
+    from apps.courses.models import CourseDraft
+
+    ids: set[str] = set()
+    configs: list[dict] = []
+    if isinstance(getattr(published_version, "refresher_config_json", None), dict):
+        configs.append(published_version.refresher_config_json)
+    draft = CourseDraft.objects.filter(course=course).only("refresher_config_json").first()
+    if draft is not None and isinstance(draft.refresher_config_json, dict):
+        configs.append(draft.refresher_config_json)
+
+    for cfg in configs:
+        for ch in cfg.get("extraChapters") or []:
+            if isinstance(ch, dict):
+                for it in ch.get("items") or []:
+                    if isinstance(it, dict) and it.get("id"):
+                        ids.add(str(it["id"]).strip())
+        extra_by_ch = cfg.get("extraItemsByChapter")
+        if isinstance(extra_by_ch, dict):
+            for items_list in extra_by_ch.values():
+                if isinstance(items_list, list):
+                    for it in items_list:
+                        if isinstance(it, dict) and it.get("id"):
+                            ids.add(str(it["id"]).strip())
+    return ids
+
+
+@transaction.atomic
+def mark_refresher_extra_item_complete(
+    *,
+    user: User,
+    course: Course,
+    item_id: str,
+) -> dict:
+    """Persist completion of a refresher-only extra item (string ID like ITEM_...) on CourseAttempt."""
+    clean_id = str(item_id or "").strip()
+    attempt = get_active_attempt_for_user(user=user, course=course)
+    # Track 4: Row-lock CourseAttempt (WITH (ROWLOCK, UPDLOCK)) to prevent JSON list lost updates
+    attempt = CourseAttempt.objects.select_for_update().select_related("published_version").get(pk=attempt.pk)
+    if attempt.is_sealed:
+        raise LearningDomainError("ATTEMPT_SEALED", "هذه المحاولة مختومة ولا يمكن تعديلها.", status_code=409)
+
+    valid_ids = _get_valid_refresher_extra_item_ids(attempt.published_version, course)
+    if not clean_id or clean_id not in valid_ids:
+        raise LearningDomainError("RESOURCE_NOT_FOUND", "العنصر التدريبي المطلوب غير موجود في النسخة التذكيرية.", status_code=404)
+
+    existing = list(attempt.refresher_completed_item_ids_json or []) if isinstance(attempt.refresher_completed_item_ids_json, list) else []
+    if clean_id not in existing:
+        existing.append(clean_id)
+        attempt.refresher_completed_item_ids_json = existing
+        attempt.save(update_fields=["refresher_completed_item_ids_json"])
+
+    return compute_course_progress(attempt, is_refresher=True)
 
 
 @transaction.atomic
@@ -238,10 +347,16 @@ def enroll_user_in_course(
             409,
         )
 
+    from django.db import IntegrityError
+
     now = timezone.now()
     enrollment = Enrollment.objects.select_for_update().filter(user=user, course=course).first()
     if enrollment is None:
-        enrollment = Enrollment.objects.create(user=user, course=course, enrolled_at=now)
+        try:
+            with transaction.atomic():
+                enrollment = Enrollment.objects.create(user=user, course=course, enrolled_at=now)
+        except IntegrityError:
+            enrollment = Enrollment.objects.select_for_update().get(user=user, course=course)
 
     grant, grant_created = EnrollmentSourceGrant.objects.get_or_create(
         enrollment=enrollment,
@@ -444,7 +559,7 @@ def _lock_attempt_and_lesson(
     course: Course,
     lesson_item_id: int,
 ) -> tuple[CourseAttempt, LessonItem]:
-    enrollment = Enrollment.objects.filter(user=user, course=course).first()
+    enrollment = Enrollment.objects.select_for_update().filter(user=user, course=course).first()
     if enrollment is None:
         raise LearningDomainError("NOT_ENROLLED", "المستخدم غير مسجل في هذه الدورة.", 404)
     if not EnrollmentSourceGrant.objects.filter(enrollment=enrollment).exists():
@@ -601,8 +716,16 @@ def mark_lesson_complete(
     course: Course,
     lesson_item_id: int,
 ) -> tuple[LessonProgress, dict]:
-    """Explicitly mark a LessonItem completed inside the active CourseAttempt."""
+    """Explicitly mark a non-quiz LessonItem completed inside the active CourseAttempt (BUG-010/012)."""
+    from apps.courses.models import QuizDefinition
+
     attempt, lesson = _lock_attempt_and_lesson(user=user, course=course, lesson_item_id=lesson_item_id)
+    if lesson.lesson_type == "quiz" or QuizDefinition.objects.filter(lesson_item=lesson).exists():
+        raise LearningDomainError(
+            "QUIZ_COMPLETION_REQUIRED",
+            "لا يمكن إكمال درس الاختبار مباشرة؛ يجب اجتياز الاختبار عبر تقديم الإجابات.",
+            400,
+        )
     now = timezone.now()
     lp = (
         LessonProgress.objects.select_for_update()

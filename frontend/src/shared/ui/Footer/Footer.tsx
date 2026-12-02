@@ -11,6 +11,7 @@ export interface FooterProps {
 }
 
 export const Footer: React.FC<FooterProps> = ({ userRole: _userRole }) => {
+  void _userRole;
   const { user } = useAuth();
   const { isPreviewing } = useRolePreview();
   // Developer-only UI depends EXCLUSIVELY on actual authenticated AuthContext identity

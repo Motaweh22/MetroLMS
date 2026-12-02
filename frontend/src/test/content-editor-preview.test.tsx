@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, act, within } from '@testing-library/react';
+import { render, screen, fireEvent, act, within, waitFor } from '@testing-library/react';
 import { ItemEditorModal } from '@/features/course-builder/components/ItemEditorModal';
 import type { ChapterItem } from '@/core/courses/types';
 
@@ -270,42 +270,74 @@ describe('Content Editor Live Preview Verification', () => {
 
   it('8. Confirming (حفظ الدرس) validates and applies the item to draft', async () => {
     const handleSave = vi.fn();
+    const OriginalXHR = globalThis.XMLHttpRequest;
 
-    render(
-      <ItemEditorModal
-        isOpen={true}
-        chapterTitle="فصل الفحص الفني"
-        onClose={vi.fn()}
-        onSave={handleSave}
-      />
-    );
-
-    // Enter title
-    fireEvent.change(screen.getByTestId('item-title-input'), {
-      target: { value: 'فحص قضبان المسير' },
-    });
-
-    // Select file
-    const file = new File(['video-data'], 'track-inspection.mp4', {
-      type: 'video/mp4',
-    });
-    await act(async () => {
-      fireEvent.change(screen.getByTestId('item-file-input'), {
-        target: { files: [file] },
+    class MockXMLHttpRequest {
+      status = 200;
+      responseText = JSON.stringify({
+        status: 'OK',
+        data: { asset: { id: '42', fileName: 'track-inspection.mp4', sizeBytes: 10 } },
       });
-    });
+      withCredentials = false;
+      upload: { onprogress?: (ev: { lengthComputable: boolean; loaded: number; total: number }) => void } = {};
+      onload?: () => void;
+      onerror?: () => void;
+      onabort?: () => void;
+      open() {}
+      setRequestHeader() {}
+      send() {
+        this.upload.onprogress?.({ lengthComputable: true, loaded: 10, total: 10 });
+        Promise.resolve().then(() => {
+          this.onload?.();
+        });
+      }
+    }
 
-    // Confirm save
-    fireEvent.click(screen.getByTestId('item-save-btn'));
+    globalThis.XMLHttpRequest = MockXMLHttpRequest as unknown as typeof XMLHttpRequest;
 
-    expect(handleSave).toHaveBeenCalledTimes(1);
-    expect(handleSave).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: 'فحص قضبان المسير',
-        type: 'video',
-        originalFileName: 'track-inspection.mp4',
-      })
-    );
+    try {
+      render(
+        <ItemEditorModal
+          isOpen={true}
+          chapterTitle="فصل الفحص الفني"
+          onClose={vi.fn()}
+          onSave={handleSave}
+        />
+      );
+
+      // Enter title
+      fireEvent.change(screen.getByTestId('item-title-input'), {
+        target: { value: 'فحص قضبان المسير' },
+      });
+
+      // Select file
+      const file = new File(['video-data'], 'track-inspection.mp4', {
+        type: 'video/mp4',
+      });
+      await act(async () => {
+        fireEvent.change(screen.getByTestId('item-file-input'), {
+          target: { files: [file] },
+        });
+      });
+
+      // Confirm save
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('item-save-btn'));
+      });
+
+      await waitFor(() => {
+        expect(handleSave).toHaveBeenCalledTimes(1);
+      });
+      expect(handleSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'فحص قضبان المسير',
+          type: 'video',
+          originalFileName: 'track-inspection.mp4',
+        })
+      );
+    } finally {
+      globalThis.XMLHttpRequest = OriginalXHR;
+    }
   });
 
   it('9. Cancelling discards pending changes and preserves the existing item unchanged', async () => {

@@ -61,12 +61,14 @@ COPY backend\ .\
 COPY --from=frontend-builder C:\build\frontend\dist C:\app\frontend\dist
 
 RUN New-Item -ItemType Directory -Force -Path C:\MetroLMSMedia, C:\app\backend\staticfiles | Out-Null
+RUN python manage.py collectstatic --noinput --settings=config.settings.base
 
 ENV PYTHONUNBUFFERED=1 `
+    DJANGO_SETTINGS_MODULE=config.settings.production `
     METROLMS_SERVE_FRONTEND=True `
     METROLMS_FRONTEND_DIST_DIR=C:\app\frontend\dist `
     METROLMS_MEDIA_ROOT=C:\MetroLMSMedia
 
 EXPOSE 8000
 
-CMD ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "-Command", "$ErrorActionPreference = 'Stop'; if (-not $env:DB_HOST -or $env:DB_HOST -match '^(?i)auto$') { $gw = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { $_.OperationalStatus -eq 'Up' } | ForEach-Object { $_.GetIPProperties().GatewayAddresses } | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1 -ExpandProperty Address | ForEach-Object { $_.IPAddressToString }; if ($gw) { $env:DB_HOST = $gw; Write-Host \"[INFO] Auto-detected DB_HOST gateway: $gw\" } }; if ($env:METROLMS_RUN_MIGRATIONS_ON_START -ne 'False') { python manage.py migrate --noinput }; waitress-serve --host=0.0.0.0 --port=8000 --threads=16 --max-request-body-size=2254857830 --channel-timeout=600 config.wsgi:application"]
+CMD ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "-Command", "$ErrorActionPreference = 'Stop'; if (-not $env:DB_HOST -or $env:DB_HOST -match '^(?i)auto$') { $gw = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { $_.OperationalStatus -eq 'Up' } | ForEach-Object { $_.GetIPProperties().GatewayAddresses } | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1 -ExpandProperty Address | ForEach-Object { $_.IPAddressToString }; if ($gw) { $env:DB_HOST = $gw; Write-Host \"[INFO] Auto-detected DB_HOST gateway: $gw\" } }; python manage.py check --settings=config.settings.production; if ($env:METROLMS_RUN_MIGRATIONS_ON_START -ne 'False') { python manage.py migrate --noinput --settings=config.settings.production }; waitress-serve --host=0.0.0.0 --port=8000 --threads=16 --connection-limit=256 --backlog=2048 --max-request-body-size=2254857830 --channel-timeout=600 --ident=MetroLMS config.wsgi:application"]

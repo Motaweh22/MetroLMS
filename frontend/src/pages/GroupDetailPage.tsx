@@ -66,7 +66,7 @@ export const GroupDetailPage: React.FC = () => {
       return Boolean(group.supervisorIds?.[0]?.toLowerCase() === uid);
     }
     return false;
-  }, [user, group, previewRole]);
+  }, [user, group, previewRole, isOperationalStaff]);
 
   const loadGroupDetails = useCallback(async () => {
     if (!groupId) return;
@@ -588,11 +588,14 @@ export const GroupDetailPage: React.FC = () => {
 
         <div className="grid grid-cols-1 gap-4">
           {metrics?.assignedCoursesMetrics?.map((ac) => {
-            const courseUserProgress = myMetrics?.courseProgressMap?.[ac.courseId];
-            const coursePercent = courseUserProgress?.percent ?? 0;
+            const courseUserProgress = myMetrics?.courseProgressMap?.[ac.courseId] as
+              | { percent?: number; progressPercent?: number; completedLessons?: number; totalLessons?: number; isCompleted?: boolean }
+              | undefined;
+            const coursePercent = courseUserProgress?.progressPercent ?? courseUserProgress?.percent ?? 0;
             const completedCount = courseUserProgress?.completedLessons ?? 0;
-            const totalCount = ac.totalRequiredLessons;
+            const totalCount = courseUserProgress?.totalLessons ?? ac.totalRequiredLessons;
             const isCompleted = courseUserProgress?.isCompleted ?? false;
+            const isReminderCourse = ac.courseRole === 'reminder';
 
             return (
               <Card
@@ -601,10 +604,20 @@ export const GroupDetailPage: React.FC = () => {
                 className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-5 bg-surface hover:border-primary/40 transition-colors"
               >
                 <div className="space-y-2 sm:max-w-md">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="neutral" className="text-xs font-mono">
                       {ac.courseId}
                     </Badge>
+                    {isReminderCourse && (
+                      <Badge
+                        variant="warning"
+                        className="text-xs font-bold gap-1"
+                        data-testid={`course-role-badge-${ac.courseId}`}
+                      >
+                        <Icon name="refresh" size="sm" />
+                        <span>دورة تذكيرية</span>
+                      </Badge>
+                    )}
                     {isCompleted ? (
                       <Badge variant="primary" className="text-xs font-bold gap-1">
                         <Icon name="checkmark" size="sm" />
@@ -666,7 +679,14 @@ export const GroupDetailPage: React.FC = () => {
                   </div>
 
                   {previewRole === 'assistant_lecturer' ? (
-                    <Link to={`/courses/${ac.courseId}`} className="block w-full">
+                    <Link
+                      to={
+                        ac.courseRole === 'reminder'
+                          ? `/courses/${ac.courseId}?version=refresher&groupId=${group.id}`
+                          : `/courses/${ac.courseId}`
+                      }
+                      className="block w-full"
+                    >
                       <Button
                         variant="outline"
                         size="sm"
@@ -688,7 +708,14 @@ export const GroupDetailPage: React.FC = () => {
                       انتهت المهلة — المقرر غير متاح
                     </Button>
                   ) : (
-                    <Link to={`/courses/${ac.courseId}/learn?groupId=${group.id}`} className="block w-full">
+                    <Link
+                      to={
+                        ac.courseRole === 'reminder'
+                          ? `/courses/${ac.courseId}/learn?groupId=${group.id}&version=refresher`
+                          : `/courses/${ac.courseId}/learn?groupId=${group.id}`
+                      }
+                      className="block w-full"
+                    >
                       <Button
                         variant={isCompleted ? 'outline' : ac.effective?.isExpired ? 'outline' : 'primary'}
                         size="sm"

@@ -154,7 +154,7 @@ export const groupHandlers = [
               id: currentCycle.id,
               cycleNumber: currentCycle.cycleNumber,
               title: currentCycle.title,
-              status: currentCycle.status,
+              status: currentCycle.status === 'cancelled' ? 'archived' : currentCycle.status,
               startDateTime: currentCycle.startDateTime || null,
               deadlineDateTime: currentCycle.deadlineDateTime || null,
               postDeadlinePolicy: currentCycle.postDeadlinePolicy || g.postDeadlinePolicy,

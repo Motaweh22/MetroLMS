@@ -9,6 +9,8 @@ export interface LearningHeaderProps {
   currentLessonTitle?: string;
   progressPercent: number;
   userRole?: UserRole;
+  isRefresher?: boolean;
+  courseDetailUrl?: string;
 }
 
 export const LearningHeader: React.FC<LearningHeaderProps> = ({
@@ -17,8 +19,12 @@ export const LearningHeader: React.FC<LearningHeaderProps> = ({
   currentLessonTitle,
   progressPercent,
   userRole,
+  isRefresher = false,
+  courseDetailUrl,
 }) => {
   const isPreview = Boolean(userRole && userRole !== 'user');
+  const resolvedDetailUrl =
+    courseDetailUrl || (isRefresher ? `/courses/${courseId}?version=refresher` : `/courses/${courseId}`);
 
   return (
     <header className="learning-header-container" role="banner">
@@ -28,7 +34,7 @@ export const LearningHeader: React.FC<LearningHeaderProps> = ({
         <span>/</span>
         <Link to="/courses">الدورات</Link>
         <span>/</span>
-        <Link to={`/courses/${courseId}`} title="العودة إلى تفاصيل الدورة">
+        <Link to={resolvedDetailUrl} title={isRefresher ? 'العودة إلى تفاصيل الدورة التذكيرية' : 'العودة إلى تفاصيل الدورة'}>
           {courseTitle}
         </Link>
         {currentLessonTitle && (
@@ -77,13 +83,13 @@ export const LearningHeader: React.FC<LearningHeaderProps> = ({
         </div>
 
         <Link
-          to={`/courses/${courseId}`}
+          to={resolvedDetailUrl}
           className="learning-exit-btn"
-          title="العودة إلى صفحة الدورة"
-          aria-label="العودة إلى صفحة الدورة"
+          title={isRefresher ? 'العودة إلى صفحة الدورة التذكيرية' : 'العودة إلى صفحة الدورة'}
+          aria-label={isRefresher ? 'العودة إلى صفحة الدورة التذكيرية' : 'العودة إلى صفحة الدورة'}
         >
           <Icon name="arrowRight" size="sm" />
-          <span>تفاصيل الدورة</span>
+          <span>{isRefresher ? 'تفاصيل التذكيري' : 'تفاصيل الدورة'}</span>
         </Link>
       </div>
     </header>

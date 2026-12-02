@@ -110,6 +110,17 @@ export const UserCoursesHistoryList: React.FC<UserCoursesHistoryListProps> = ({ 
                     <span className="font-mono text-[11px] bg-bg-alt text-text-muted px-2 py-0.5 rounded border border-border">
                       {course.courseId}
                     </span>
+                    {course.courseRole === 'reminder' && (
+                      <Badge variant="warning" size="sm" className="gap-1">
+                        <Icon name="refresh" size="sm" />
+                        <span>دورة تذكيرية</span>
+                      </Badge>
+                    )}
+                    {course.reminderGroups && course.reminderGroups.length > 0 && (
+                      <span className="text-[11px] bg-warning/10 text-warning-dark px-2 py-0.5 rounded border border-warning/25 font-medium">
+                        المجموعة: {course.reminderGroups.map((g) => g.groupName).join('، ')}
+                      </span>
+                    )}
                     {course.level && (
                       <span className="text-[11px] bg-neutral-light text-text-muted px-2 py-0.5 rounded">
                         {course.level}

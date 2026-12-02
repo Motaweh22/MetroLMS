@@ -11,3 +11,4 @@ export * from './components/PlayerToolbar';
 export * from './components/CompletionCelebrationModal';
 export * from './components/AttemptContextSelectorModal';
 export * from './components/ImageViewer';
+export * from './components/QuizPlayer';

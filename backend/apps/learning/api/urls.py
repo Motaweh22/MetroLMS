@@ -45,22 +45,22 @@ urlpatterns = [
     ),
     path("courses/<int:course_id>/progress", CourseProgressView.as_view(), name="course-progress"),
     path(
-        "courses/<int:course_id>/lessons/<int:lesson_id>/activity",
+        "courses/<int:course_id>/lessons/<str:lesson_id>/activity",
         LessonActivityView.as_view(),
         name="lesson-activity",
     ),
     path(
-        "courses/<int:course_id>/lessons/<int:lesson_id>/complete",
+        "courses/<int:course_id>/lessons/<str:lesson_id>/complete",
         LessonCompleteView.as_view(),
         name="lesson-complete",
     ),
     path(
-        "courses/<int:course_id>/items/<int:lesson_id>/activity",
+        "courses/<int:course_id>/items/<str:lesson_id>/activity",
         LessonActivityView.as_view(),
         name="item-activity",
     ),
     path(
-        "courses/<int:course_id>/items/<int:lesson_id>/complete",
+        "courses/<int:course_id>/items/<str:lesson_id>/complete",
         LessonCompleteView.as_view(),
         name="item-complete",
     ),
@@ -68,6 +68,11 @@ urlpatterns = [
         "courses/<int:course_id>/lessons/<int:lesson_id>/quiz/submit",
         QuizSubmitView.as_view(),
         name="lesson-quiz-submit",
+    ),
+    path(
+        "courses/<int:course_id>/items/<int:lesson_id>/quiz/submit",
+        QuizSubmitView.as_view(),
+        name="item-quiz-submit",
     ),
     path(
         "attempts/<int:attempt_id>/certificate/issue",

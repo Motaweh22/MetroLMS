@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import type { TrainingGroup, GroupMember, GroupJoinRequest, GroupEnrollmentPolicy } from '@/core/groups/types';
 import { groupsApi } from '../services/groupsApi';
+import { isApprovalRequiredResponse } from '@/core/api/apiClient';
 import { GroupQRModal } from './GroupQRModal';
 import { DirectAssignModal } from './DirectAssignModal';
 import { RemoveMemberModal } from './RemoveMemberModal';
@@ -141,10 +142,10 @@ export const GroupMembersTab: React.FC<GroupMembersTabProps> = ({
     setIsRemovingMember(true);
     try {
       const res = await groupsApi.removeGroupMember(group.id, uid, removeCourseIds);
-      if ((res as any)?.approvalRequired) {
+      if (isApprovalRequiredResponse(res)) {
         setMemberToRemove(null);
         toast.info(
-          (res as any).message ||
+          res.message ||
             'تم إرسال طلب إزالة المتدرب للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
         );
         return;
@@ -173,9 +174,9 @@ export const GroupMembersTab: React.FC<GroupMembersTabProps> = ({
     setIsReviewing(true);
     try {
       const res = await groupsApi.reviewJoinRequest(group.id, request.id, 'approved');
-      if ((res as any)?.approvalRequired) {
+      if (isApprovalRequiredResponse(res)) {
         toast.info(
-          (res as any).message ||
+          res.message ||
             'تم إرسال قرار قبول طلب الانضمام للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
         );
         return;
@@ -213,10 +214,10 @@ export const GroupMembersTab: React.FC<GroupMembersTabProps> = ({
         'rejected',
         rejectNote.trim() || undefined
       );
-      if ((res as any)?.approvalRequired) {
+      if (isApprovalRequiredResponse(res)) {
         setRejectingRequest(null);
         toast.info(
-          (res as any).message ||
+          res.message ||
             'تم إرسال قرار رفض طلب الانضمام للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
         );
         return;

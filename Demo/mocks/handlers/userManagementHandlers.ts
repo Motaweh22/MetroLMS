@@ -177,7 +177,7 @@ export const userManagementHandlers = [
       }
 
       if (check.executionMode === 'requires_approval') {
-        const bodyObj = body as Record<string, unknown>;
+        const bodyObj = body as unknown as Record<string, unknown>;
         if (
           bodyObj.reason &&
           typeof bodyObj.reason === 'string' &&
@@ -268,7 +268,7 @@ export const userManagementHandlers = [
       }
 
       if (check.executionMode === 'requires_approval') {
-        const bodyObj = body as Record<string, unknown>;
+        const bodyObj = body as unknown as Record<string, unknown>;
         if (
           bodyObj.reason &&
           typeof bodyObj.reason === 'string' &&

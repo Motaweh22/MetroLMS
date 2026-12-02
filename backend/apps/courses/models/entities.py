@@ -75,6 +75,7 @@ class Course(models.Model):
         default="targeted",
         db_default="targeted",
     )
+    comments_enabled = models.BooleanField(default=True, db_default=True)
     created_by_user = models.ForeignKey(
         "identity.User",
         null=True,
@@ -552,6 +553,7 @@ class CourseComment(models.Model):
         related_name="course_comments",
     )
     is_author_deleted = models.BooleanField(default=False, db_default=False)
+    is_refresher = models.BooleanField(default=False, db_default=False)
     body = models.TextField()
     created_at = models.DateTimeField()
 

@@ -182,6 +182,16 @@ def renew_training_group(*, actor: User | None, group_id: int, is_automatic: boo
         deadline_datetime=new_deadline,
         cycle_status="Active",
     )
+    if active_cycle is not None:
+        from apps.groups.models import GroupCourseAssignment
+
+        prev_assignments = list(active_cycle.course_assignments.all().order_by("id"))
+        for ca in prev_assignments:
+            GroupCourseAssignment.objects.get_or_create(
+                group_renewal_cycle=new_cycle,
+                course_id=ca.course_id,
+                defaults={"course_role": getattr(ca, "course_role", "core")},
+            )
     group.deadline_datetime = new_deadline
     group.next_scheduled_renewal_date = new_deadline if group.auto_renewal_enabled else None
     group.save(update_fields=["deadline_datetime", "next_scheduled_renewal_date"])
@@ -249,6 +259,9 @@ def submit_qr_join_request(*, trainee: User, raw_token: str) -> GroupJoinRequest
 @transaction.atomic
 def decide_join_request(*, actor: User, join_request: GroupJoinRequest, decision: str) -> GroupJoinRequest:
     """Approve or reject a Pending GroupJoinRequest."""
+    # Track 4: Lock parent TrainingGroup FIRST (matching renew_training_group order)
+    # before locking GroupJoinRequest to prevent cycle-renewal races and deadlocks.
+    locked_group = TrainingGroup.objects.select_for_update().get(pk=join_request.training_group_id)
     locked = GroupJoinRequest.objects.select_for_update().select_related("training_group", "user").get(pk=join_request.pk)
     if locked.request_status != "Pending":
         raise GroupDomainError("ALREADY_DECIDED", "تم البت في طلب الانضمام هذا بالفعل.", 409)
@@ -264,16 +277,20 @@ def decide_join_request(*, actor: User, join_request: GroupJoinRequest, decision
 
     locked.request_status = "Approved"
     locked.save(update_fields=["request_status", "decided_at"])
-    GroupMembership.objects.get_or_create(
-        training_group=locked.training_group,
-        user=locked.user,
-        defaults={"joined_at": now},
-    )
+    try:
+        with transaction.atomic():
+            GroupMembership.objects.get_or_create(
+                training_group=locked_group,
+                user=locked.user,
+                defaults={"joined_at": now},
+            )
+    except IntegrityError:
+        pass
     active_cycle = (
-        GroupRenewalCycle.objects.filter(training_group=locked.training_group, cycle_status="Active")
-        .order_by("-cycle_number")
+        GroupRenewalCycle.objects.filter(training_group=locked_group, cycle_status="Active")
+        .order_by("-cycle_number", "-id")
         .first()
-        or GroupRenewalCycle.objects.filter(training_group=locked.training_group).order_by("-cycle_number").first()
+        or GroupRenewalCycle.objects.filter(training_group=locked_group).order_by("-cycle_number", "-id").first()
     )
     if active_cycle is not None:
         from apps.learning.services.learning_service import LearningDomainError, enroll_user_in_course
