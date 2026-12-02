@@ -93,6 +93,7 @@ export const GroupUploadFilesModal: React.FC<GroupUploadFilesModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     const filesToUpload = stagedFiles.filter((f) => f.isValid);
     if (filesToUpload.length === 0) {
       setUploadError('يرجى اختيار ملفات صالحة للرفع أولاً');
@@ -105,31 +106,32 @@ export const GroupUploadFilesModal: React.FC<GroupUploadFilesModalProps> = ({
     try {
       for (const staged of filesToUpload) {
         const file = staged.file;
-        let uploadedAssetId: string | undefined;
-        try {
-          const csrfMatch = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
-          const csrfToken = csrfMatch ? decodeURIComponent(csrfMatch[1]) : '';
-          const formData = new FormData();
-          formData.append('file', file);
-          if (groupId) {
-            formData.append('groupId', String(groupId));
-          }
-          if (folder?.id) {
-            formData.append('folderId', String(folder.id));
-          }
-          const upResp = await fetch('/api/media/assets/upload', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: csrfToken ? { 'X-CSRFToken': csrfToken } : {},
-            body: formData,
-          });
-          const upJson = await upResp.json();
-          if (upResp.ok && upJson?.status === 'OK' && upJson?.data?.asset?.id) {
-            uploadedAssetId = String(upJson.data.asset.id);
-          }
-        } catch {
-          // Proceed with metadata call if upload endpoint unavailable
+        const csrfMatch = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+        const csrfToken = csrfMatch ? decodeURIComponent(csrfMatch[1]) : '';
+        const formData = new FormData();
+        formData.append('file', file);
+        if (groupId) {
+          formData.append('groupId', String(groupId));
         }
+        if (folder?.id) {
+          formData.append('folderId', String(folder.id));
+        }
+
+        const upResp = await fetch('/api/media/assets/upload', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: csrfToken ? { 'X-CSRFToken': csrfToken } : {},
+          body: formData,
+        });
+        const upJson = await upResp.json().catch(() => null);
+        if (!upResp.ok || upJson?.status !== 'OK' || !upJson?.data?.asset?.id) {
+          const reason =
+            (upJson && typeof upJson.message === 'string' && upJson.message) ||
+            `فشل رفع الملف «${file.name}» إلى الخادم (رمز الحالة: ${upResp.status}).`;
+          throw new Error(reason);
+        }
+        const uploadedAssetId = String(upJson.data.asset.id);
+
         const res = await groupsApi.addMaterialFile(groupId, {
           folderId: folder.id,
           title: staged.title || file.name,
@@ -138,20 +140,21 @@ export const GroupUploadFilesModal: React.FC<GroupUploadFilesModalProps> = ({
           mimeType: file.type || 'application/octet-stream',
           isVisible: true,
           cycleId: folder.cycleId,
-          ...(uploadedAssetId ? { mediaAssetId: uploadedAssetId } : {}),
-        } as AddMaterialFileRequestDTO & { mediaAssetId?: string });
+          mediaAssetId: uploadedAssetId,
+        } as AddMaterialFileRequestDTO & { mediaAssetId: string });
 
         if (isApprovalRequiredResponse(res)) {
           toast.info(
             res.message ||
               'تم إرسال طلب رفع الملف للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
           );
-          setStagedFiles([]);
+          setStagedFiles((prev) => prev.filter((item) => item.id !== staged.id));
           onClose();
           return;
         }
 
-        // Register the actual file Blob so subsequent downloads contain genuine bytes
+        // Remove persisted file from staged queue so a retry on subsequent failures never duplicates it
+        setStagedFiles((prev) => prev.filter((item) => item.id !== staged.id));
         registerMaterialBlob(res.id, file);
       }
 
@@ -159,7 +162,7 @@ export const GroupUploadFilesModal: React.FC<GroupUploadFilesModalProps> = ({
       onUploadSuccess();
       onClose();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'حدث خطأ أثناء رفع الملفات';
+      const msg = err instanceof Error ? err.message : 'حدث خطأ أثناء رفع الملفات إلى الخادم';
       setUploadError(msg);
     } finally {
       setIsSubmitting(false);

@@ -418,11 +418,15 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
 
   // --- Cover Image & Background Color Controls ---
   const coverType = course.coverType || (course.thumbnail ? 'image' : course.coverColor ? 'color' : 'default');
+  const [isUploadingCover, setIsUploadingCover] = useState(false);
+  const [coverUploadError, setCoverUploadError] = useState<string | null>(null);
 
   const handleThumbnailUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
-    if (!files || files.length === 0) return;
+    if (!files || files.length === 0 || isUploadingCover) return;
     const file = files[0];
+    setIsUploadingCover(true);
+    setCoverUploadError(null);
     try {
       const csrfMatch = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
       const csrfToken = csrfMatch ? decodeURIComponent(csrfMatch[1]) : '';
@@ -438,7 +442,7 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
         headers: csrfToken ? { 'X-CSRFToken': csrfToken } : {},
         body: formData,
       });
-      const json = await resp.json();
+      const json = await resp.json().catch(() => null);
       if (resp.ok && json?.status === 'OK' && json?.data?.asset?.id) {
         onChange({
           ...course,
@@ -447,15 +451,16 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
         });
         return;
       }
+      const serverMsg =
+        (json && typeof json.message === 'string' && json.message) ||
+        `فشل رفع صورة الغلاف إلى الخادم (رمز الحالة: ${resp.status}).`;
+      setCoverUploadError(serverMsg);
     } catch {
-      // Fallback to object URL preview if offline
+      setCoverUploadError('تعذر الاتصال بالخادم لرفع صورة الغلاف. يرجى المحاولة مرة أخرى.');
+    } finally {
+      setIsUploadingCover(false);
+      e.target.value = '';
     }
-    const objectUrl = URL.createObjectURL(file);
-    onChange({
-      ...course,
-      thumbnail: objectUrl,
-      coverType: 'image',
-    });
   };
 
   const handleRemoveCoverImage = () => {
@@ -1301,12 +1306,19 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
                     className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-border bg-white text-xs font-bold text-primary hover:bg-neutral-light cursor-pointer transition-colors shadow-2xs"
                   >
                     <Icon name="upload" size="sm" />
-                    <span>{course.thumbnail ? 'استبدال صورة الغلاف' : 'اختيار صورة غلاف جديدة'}</span>
+                    <span>
+                      {isUploadingCover
+                        ? 'جارٍ رفع صورة الغلاف...'
+                        : course.thumbnail
+                        ? 'استبدال صورة الغلاف'
+                        : 'اختيار صورة غلاف جديدة'}
+                    </span>
                   </label>
                   <input
                     id="builder-cover-upload"
                     type="file"
                     accept="image/*"
+                    disabled={isUploadingCover}
                     onChange={handleThumbnailUpload}
                     className="hidden"
                     data-testid="builder-cover-upload"
@@ -1316,7 +1328,8 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
                     <button
                       type="button"
                       onClick={handleRemoveCoverImage}
-                      className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl border border-danger/30 text-danger hover:bg-danger/10 text-xs font-bold transition-colors"
+                      disabled={isUploadingCover}
+                      className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl border border-danger/30 text-danger hover:bg-danger/10 text-xs font-bold transition-colors disabled:opacity-50"
                       data-testid="remove-cover-image-btn"
                     >
                       <span>✕ حذف الصورة المخصصة</span>
@@ -1324,8 +1337,18 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
                   )}
                 </div>
 
+                {coverUploadError && (
+                  <p
+                    className="text-xs font-bold text-danger bg-danger/10 border border-danger/30 rounded-lg px-3 py-2"
+                    role="alert"
+                    data-testid="cover-upload-error"
+                  >
+                    {coverUploadError}
+                  </p>
+                )}
+
                 <p className="text-[11px] text-text-muted leading-relaxed">
-                  * صورة الغلاف اختيارية بالكامل. في حال حذفها، يعود المقرر للون المعتمد أو الغلاف الافتراضي دون أي فراغ أو صورة تالفة. يتم حفظ الصورة محلياً في ذاكرة المتصفح النشطة.
+                  * صورة الغلاف اختيارية بالكامل. يتم رفع الصورة وحفظها مباشرة على خادم المنصة، وفي حال حذفها يعود المقرر للون المعتمد أو الغلاف الافتراضي.
                 </p>
               </div>
             )}

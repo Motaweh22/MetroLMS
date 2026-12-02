@@ -45,13 +45,10 @@
 
 ---
 
-## Track 5 — Frontend Hooks, Race Conditions, Auth Timing & UI UX Hardening (**P1 — High**)
+## Track 5 — Frontend Hooks, Race Conditions, Auth Timing & UI UX Hardening (**COMPLETED IN TRACK 5 — 35-File Vitest + Live Chromium & Real Chrome Verified**)
 
-- **Items Addressed:** `BUG-020` (`SecurityAuditPage` role guard, `MyCoursesPage` hook order), `BUG-022` (`DocumentViewer` `credentials`, silent blob/upload fallbacks, `/dev-media/`), `BUG-019` (`useAutoRenewalScheduler`), `BUG-024` (`LecturerCoursesPage` / `GroupDetailPage` error checks), `AuthContext` 3s safety timer vs 10s `/api/auth/me` timeout.
-- **Proposed Fixes:** Move `useMemo` above early `return` in `MyCoursesPage.tsx`; authorize `super_admin` & `developer` on `/admin/audit` before triggering API load; add `credentials: 'same-origin'` and error retry states to `DocumentViewer.tsx`; stop faking uploaded blobs/`.txt` downloads in `MetadataEditor` / `GroupUploadFilesModal` / `materialUtils.ts`; disable browser-side `useAutoRenewalScheduler`; add `AbortController` / debounce on searchable admin tables; align auth boot timeout.
-- **Dependencies:** Track 2 & Track 3.
-- **Required Tests:** Frontend component tests + real browser verification confirming proper Arabic error states, PDF loading, and zero premature session fallback.
-- **Acceptance Criteria:** Zero React hook violations, zero masked upload errors, and proper `403`/domain alerts.
+- **Items Addressed:** `BUG-020` (**FIXED** — `MyCoursesPage` hook order + async stale-request guards, `SecurityAuditPage` auth-loading spinner + `403` parity), `BUG-022B` (**FIXED** — `DocumentViewer` same-origin credential scoping, `AbortController`, fail-fast `401`/`403`, distinct error states, `data:text/html`/`svg` rejection), `BUG-022C` (**FIXED** — removed silent local `blob:` / metadata-only upload fallbacks in `MetadataEditor` & `GroupUploadFilesModal`), `BUG-022D` (**FIXED** — removed `/dev-media/test-video.mp4` fallback in `ItemEditorModal`), `BUG-019` frontend (**FIXED** — hardened `useAutoRenewalScheduler` lock release, 30s visibility cooldown, `401`/`403` halt), and `AuthContext` boot timing (**FIXED** — aligned 12s safety timer > 10s `/api/auth/me` timeout & guarded all four `finally { setIsLoading(false); }` blocks with `opId`).
+- **Acceptance Criteria Status:** `TYPECHECK=0`, `LINT=0` (`0` errors, `11` Fast Refresh hints), `UNIT=0` (`35/35` pure Vitest files, `416/416` tests passing), `BUILD=0`, `CLEAN=0` (`64/64` production assets), Playwright Chromium **`11/11`**, Real Google Chrome **`11/11`** against live Django (`production.py`) + Microsoft SQL Server. See [`docs/qa/track-05-final-acceptance-report.md`](track-05-final-acceptance-report.md).
 
 ---
 

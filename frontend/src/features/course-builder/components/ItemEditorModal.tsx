@@ -556,13 +556,15 @@ export const ItemEditorModal: React.FC<ItemEditorModalProps> = ({
         : item?.completionPolicy;
 
     const resolvedDurationStr = type === 'video' ? duration.trim() || '10:00' : undefined;
+    // Track 5 (BUG-022D): Never inject /dev-media/test-video.mp4 fallback or unpersisted temp mediaId
+    const resolvedMediaId = finalUrl ? finalMediaId : undefined;
     const updatedItem: ChapterItem = {
       id: item?.id || `ITEM_${Date.now()}`,
       title: title.trim(),
       description: description.trim() || undefined,
       type,
-      url: finalUrl || (type === 'video' ? '/dev-media/test-video.mp4' : undefined),
-      mediaId: finalMediaId,
+      url: finalUrl || undefined,
+      mediaId: resolvedMediaId,
       mediaReferenceId: isExternalVideo || hasNewUpload ? undefined : item?.mediaReferenceId,
       duration: resolvedDurationStr,
       durationSeconds:

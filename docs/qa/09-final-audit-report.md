@@ -9,13 +9,14 @@
 
 ### **VERDICT: NOT READY FOR PRODUCTION**
 
-> **Stabilization Progress Update (Tracks 1, 2, 3, 4, and 6 Completed):**
+> **Stabilization Progress Update (Tracks 1, 2, 3, 4, 5, and 6 Completed):**
 > - **Sprint 1 (Track 1 — Security):** `BUG-001`, `BUG-003`, `BUG-004`, `BUG-005`, `BUG-006`, `BUG-016` **FIXED** (`docs/qa/sprint-01-security-remediation.md`).
 > - **Sprint 2 (Track 2 — Contracts & Business Logic):** `BUG-007`, `BUG-008`, `BUG-009`, `BUG-010`, `BUG-012`, `BUG-013`, `BUG-014`, `BUG-015`, `BUG-019` **FIXED**; `BUG-011` (`reset-lab`) remains **BLOCKED** pending Owner decision (`docs/qa/sprint-02-contract-remediation.md`).
 > - **Track 3 (Production Hardening & Environment Isolation):** `BUG-002` and `BUG-017` **FIXED** (`docs/qa/track-03-production-hardening.md`, `docs/qa/production-environment-matrix.md`); `verify-production-cleanliness.mjs` passes (`64/64` assets, `0` violations).
 > - **Track 4 (Backend Concurrency, Transaction Safety & SQL Server Hygiene):** `BUG-021`, `BUG-022A` (Backend `archive-zip`), and `BUG-023` **FIXED** (`docs/qa/track-04-final-acceptance-report.md`); `10/10` Track 4 SQL Server concurrency/hygiene tests + `17/17` Sprint 2/Track 3 regressions passed (`27/27` on live Microsoft SQL Server).
-> - **Track 6 (Frontend CI Recovery & Live Browser E2E):** `BUG-018` and `BUG-025` **FIXED** (`docs/qa/track-06-final-acceptance-report.md`); `typecheck:prod` (`0` errors), `lint:prod` (`0` errors), `test:unit` (`34/34` pure non-MSW files, `410/410` tests), and live Playwright E2E passing **`11/11` in Chromium** AND **`11/11` in Real Google Chrome** against Django (`production.py`) + Microsoft SQL Server (`76` retired legacy MSW tests transparently excluded).
-> - **Why Still NOT READY FOR PRODUCTION:** **Track 5** (frontend hook/UX fixes including `BUG-020` & `BUG-022B-D`), **Track 7** (governance sync `BUG-024`), **Track 8** (pre-production exit gate), and **`BUG-011`** Owner decision remain incomplete.
+> - **Track 5 (Frontend Hooks, Race Conditions, Auth Timing & UX Reliability):** `BUG-020`, `BUG-022B/C/D`, `BUG-019` frontend (`useAutoRenewalScheduler`), and `AuthContext` boot timing **FIXED** (`docs/qa/track-05-final-acceptance-report.md`); `typecheck:prod` (`0` errors), `lint:prod` (`0` errors), `test:unit` (`35/35` files, `416/416` tests), `verify-production-cleanliness.mjs` (`64/64` assets), and live Playwright E2E passing **`11/11` in Chromium** AND **`11/11` in Real Google Chrome**.
+> - **Track 6 (Frontend CI Recovery & Live Browser E2E):** `BUG-018` and `BUG-025` **FIXED** (`docs/qa/track-06-final-acceptance-report.md`).
+> - **Why Still NOT READY FOR PRODUCTION:** **Track 7** (governance/Data Dictionary sync `BUG-024`), **Track 8** (pre-production exit gate), and **`BUG-011`** Owner decision remain incomplete.
 
 While MetroLMS has a substantial Django modular-monolith backend (`8` apps, `57` live SQL Server tables, originally `58/58` and now `89/89` passing Django + SQL Server tests) and comprehensive React feature pages, the **end-to-end integrated system cannot yet be signed off for production** until Tracks 4–8 (including live browser E2E verification) are completed.
 

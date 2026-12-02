@@ -19,7 +19,7 @@ import { auditApi } from '@/features/permissions/services/auditApi';
 export const AUDIT_VIEW_ALLOWED_ROLES = ['developer', 'super_admin', 'admin', 'assistant_admin'] as const;
 
 export const SecurityAuditPage: React.FC = () => {
-  const { user } = useAuth();
+  const { user, isLoading: isAuthLoading } = useAuth();
   const toast = useToast();
   const isAuditAuthorized = Boolean(
     user && (AUDIT_VIEW_ALLOWED_ROLES as readonly string[]).includes(user.role)
@@ -27,6 +27,17 @@ export const SecurityAuditPage: React.FC = () => {
 
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [isForbiddenFromApi, setIsForbiddenFromApi] = useState(false);
+  const requestSeqRef = React.useRef(0);
+  const isMountedRef = React.useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      requestSeqRef.current += 1;
+    };
+  }, []);
 
   // Data & Pagination
   const [entries, setEntries] = useState<SystemAuditLogEntryDTO[]>([]);
@@ -63,12 +74,14 @@ export const SecurityAuditPage: React.FC = () => {
   };
 
   const loadAuditLogs = useCallback(async () => {
-    if (!isAuditAuthorized) {
-      setIsLoading(false);
+    if (isAuthLoading || !isAuditAuthorized) {
+      if (!isAuthLoading) setIsLoading(false);
       return;
     }
+    const seq = ++requestSeqRef.current;
     setIsLoading(true);
     setError(null);
+    setIsForbiddenFromApi(false);
     try {
       const filterParams: AuditFilterParams = {
         page,
@@ -85,25 +98,37 @@ export const SecurityAuditPage: React.FC = () => {
       }
 
       const res = await auditApi.getAuditLogs(filterParams);
+      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
       setEntries(Array.isArray(res.entries) ? res.entries : []);
       setTotal(res.total ?? 0);
       setTotalPages(res.totalPages || 1);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'فشل تحميل سجل الرقابة الأمنية';
-      setError(msg);
-      toast.error(msg);
+      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
+      const status = (err as { status?: number })?.status;
+      if (status === 403) {
+        setIsForbiddenFromApi(true);
+        setError('غير مصرح لك بالوصول إلى سجل الرقابة الأمنية.');
+      } else {
+        const msg = err instanceof Error ? err.message : 'فشل تحميل سجل الرقابة الأمنية';
+        setError(msg);
+        toast.error(msg);
+      }
     } finally {
-      setIsLoading(false);
+      if (isMountedRef.current && seq === requestSeqRef.current) {
+        setIsLoading(false);
+      }
     }
-  }, [isAuditAuthorized, page, pageSize, searchTerm, selectedOutcome, selectedSeverity, selectedActionCategory, startDate, endDate, toast]);
+  }, [isAuthLoading, isAuditAuthorized, page, pageSize, searchTerm, selectedOutcome, selectedSeverity, selectedActionCategory, startDate, endDate, toast]);
 
   useEffect(() => {
+    if (isAuthLoading) return;
     if (!isAuditAuthorized) {
+      requestSeqRef.current += 1;
       setIsLoading(false);
       return;
     }
     loadAuditLogs();
-  }, [isAuditAuthorized, loadAuditLogs]);
+  }, [isAuthLoading, isAuditAuthorized, loadAuditLogs]);
 
   // Reset page to 1 when filters change
   const handleSearchChange = (val: string) => {
@@ -167,8 +192,20 @@ export const SecurityAuditPage: React.FC = () => {
     }
   };
 
+  if (isAuthLoading) {
+    return (
+      <div className="container mx-auto p-6 max-w-4xl text-center py-12" data-testid="audit-auth-loading">
+        <div
+          className="inline-block h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent"
+          role="status"
+          aria-label="جارٍ التحقق من الصلاحيات"
+        />
+      </div>
+    );
+  }
+
   // Administrative Audit Authorization Check (developer, super_admin, admin, assistant_admin under D-14)
-  if (!isAuditAuthorized) {
+  if (!isAuditAuthorized || isForbiddenFromApi) {
     return (
       <div className="container mx-auto p-6 max-w-4xl text-right" data-testid="unauthorized-audit-view">
         <Alert

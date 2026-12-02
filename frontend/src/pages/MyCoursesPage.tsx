@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { useRolePreview } from '@/core/auth/useRolePreview';
 import { coursesApi } from '@/features/courses/services/coursesApi';
@@ -24,23 +24,41 @@ export const MyCoursesPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [filterTab, setFilterTab] = useState<'all' | 'in_progress' | 'completed'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const requestSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      requestSeqRef.current += 1;
+    };
+  }, []);
 
   const loadEnrolledCourses = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     try {
       setIsLoading(true);
       setError(null);
       const data = await coursesApi.getMyEnrolledCourses();
+      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
       setCourses(data);
     } catch (err) {
+      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
       setError(err instanceof Error ? err.message : 'تعذر تحميل قائمة الدورات المسجلة');
     } finally {
-      setIsLoading(false);
+      if (isMountedRef.current && seq === requestSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     if (previewRole !== 'assistant_lecturer') {
       loadEnrolledCourses();
+    } else {
+      requestSeqRef.current += 1;
+      setIsLoading(false);
     }
   }, [loadEnrolledCourses, previewRole]);
 

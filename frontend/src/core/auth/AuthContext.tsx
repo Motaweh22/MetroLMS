@@ -266,17 +266,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
   const [error, setError] = useState<string | null>(null);
 
-  // Safety timeout: Guarantee that isLoading is NEVER stuck indefinitely on bootstrap
+  // Track 5: Safety timeout strictly exceeds the 10s /api/auth/me AbortSignal.timeout(10000)
+  // so slower SQL Server responses NEVER trigger premature unauthenticated redirects to /login.
   useEffect(() => {
     const safetyTimer = setTimeout(() => {
       setIsLoading((currentlyLoading) => {
         if (currentlyLoading) {
-          console.warn('[AuthProvider] Initial session revalidation safety timeout fired after 3s; releasing loading barrier.');
+          console.warn('[AuthProvider] Initial session revalidation safety timeout fired after 12s; releasing loading barrier.');
           return false;
         }
         return false;
       });
-    }, 3000);
+    }, 12000);
     return () => clearTimeout(safetyTimer);
   }, []);
 
@@ -457,7 +458,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         }
       } finally {
-        setIsLoading(false);
+        if (opId === authOpSeqRef.current) {
+          setIsLoading(false);
+        }
       }
       return;
     }
@@ -763,7 +766,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
     } finally {
-      setIsLoading(false);
+      if (opId === authOpSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
@@ -839,7 +844,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       throw err;
     } finally {
-      setIsLoading(false);
+      if (opId === authOpSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
@@ -924,8 +931,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           authStorage.setLogoutStatus('LOGOUT_UNCONFIRMED');
           setError(unconfirmedErrorMsg);
         }
+        setIsLoading(false);
       }
-      setIsLoading(false);
     }
   }, [user, isIsolatedSession, emergencyProof]);
 

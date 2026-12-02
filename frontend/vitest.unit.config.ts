@@ -54,6 +54,7 @@ export default defineConfig({
       'src/test/three-way-rebase.test.ts',
       'src/test/toast.test.tsx',
       'src/test/tooltip.test.tsx',
+      'src/test/track05-frontend-reliability.test.tsx',
       'src/test/training-groups-domain.test.ts',
       'src/test/user-status-update-crash-fix.test.tsx',
       'src/test/video-embed-policy.test.tsx',
