@@ -60,18 +60,6 @@ export const builderApi = {
   },
 
   /**
-   * Reset the Content Testing Lab course fixture to its original state
-   */
-  async resetContentLab(courseId: string): Promise<{ course: Course; message: string }> {
-    return apiClient<{ course: Course; message: string }>(
-      `/api/lecturer/courses/${encodeURIComponent(courseId)}/reset-lab`,
-      {
-        method: 'POST',
-      }
-    );
-  },
-
-  /**
    * Permanently delete a course (Owner Lecturer or Admin)
    */
   async deleteCourse(courseId: string): Promise<{ deleted: boolean; message?: string }> {

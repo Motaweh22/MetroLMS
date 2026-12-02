@@ -13,6 +13,7 @@ import {
   USER_STATUS_LABELS_AR,
   formatMaritalStatusByGender,
   detectGenderFromNationalId,
+  detectDateOfBirthFromNationalId,
   type CreateUserRequestDTO,
   type ManagedUserDTO,
   type UserGender,
@@ -539,9 +540,19 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="add-user-national-id" className="text-xs font-semibold text-text">
-              الرقم القومي (14 رقماً) <span className="text-danger" aria-hidden="true">*</span>
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="add-user-national-id" className="text-xs font-semibold text-text">
+                الرقم القومي (14 رقماً) <span className="text-danger" aria-hidden="true">*</span>
+              </label>
+              <span
+                className={`text-[11px] font-medium tabular-nums ${
+                  formData.nationalId.length === 14 ? 'text-success-dark' : 'text-text-muted'
+                }`}
+                dir="ltr"
+              >
+                {formData.nationalId.length} / 14
+              </span>
+            </div>
             <input
               id="add-user-national-id"
               data-testid="add-user-national-id-input"
@@ -556,13 +567,28 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
               onChange={(e) => {
                 const val = sanitizeDigitsOnly(e.target.value, 14);
                 updateField('nationalId', val);
-                const detected = detectGenderFromNationalId(val);
-                if (detected) {
-                  handleGenderChange(detected);
+                const detectedGender = detectGenderFromNationalId(val);
+                if (detectedGender) {
+                  handleGenderChange(detectedGender);
+                }
+                const detectedDob = detectDateOfBirthFromNationalId(val);
+                if (detectedDob) {
+                  updateField('dateOfBirth', detectedDob);
                 }
               }}
               className={inputClass(errors.nationalId, 'text-left')}
             />
+            {formData.nationalId.length === 14 &&
+              detectDateOfBirthFromNationalId(formData.nationalId) &&
+              !errors.nationalId && (
+                <span
+                  className="text-[11px] text-success-dark font-medium flex items-center gap-1"
+                  data-testid="national-id-auto-derived-hint"
+                >
+                  <Icon name="checkCircle" size="sm" />
+                  تم استنتاج تاريخ الميلاد والنوع تلقائياً من الرقم القومي
+                </span>
+              )}
             {errors.nationalId && (
               <span className="text-[11px] text-danger">{errors.nationalId}</span>
             )}

@@ -115,11 +115,7 @@ export const CourseBuilderPage: React.FC = () => {
   // QR Code Modal State
   const [isQrModalOpen, setIsQrModalOpen] = useState<boolean>(false);
 
-  // Lab reset state
-  const [isResettingLab, setIsResettingLab] = useState<boolean>(false);
-
   // Confirmation dialogs
-  const [isResetLabDialogOpen, setIsResetLabDialogOpen] = useState<boolean>(false);
   const [isDeleteCourseDialogOpen, setIsDeleteCourseDialogOpen] = useState<boolean>(false);
   const [isDeletingCourse, setIsDeletingCourse] = useState<boolean>(false);
 
@@ -257,35 +253,6 @@ export const CourseBuilderPage: React.FC = () => {
       toast.error('تعذر حفظ التعديلات. يرجى مراجعة تفاصيل الخطأ أدناه.');
     } finally {
       setIsSaving(false);
-    }
-  };
-
-  // Handle Explicit Reset of Content Testing Lab
-  const handleResetLab = () => {
-    if (!course || !courseId) return;
-    setIsResetLabDialogOpen(true);
-  };
-
-  const executeResetLab = async () => {
-    setIsResetLabDialogOpen(false);
-    if (!course || !courseId) return;
-
-    setIsResettingLab(true);
-    setErrorMessage(null);
-
-    try {
-      const res = await builderApi.resetContentLab(courseId);
-      setCourse(res.course);
-      setInitialSnapshot(JSON.stringify(res.course));
-      clearCourseBuilderDraft(user?.id, courseId);
-      const resetText = res.message || 'تمت إعادة ضبط معمل تجربة المحتوى لحالته الافتراضية بنجاح.';
-      toast.success(resetText);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'فشل في إعادة ضبط معمل الاختبار';
-      setErrorMessage(msg);
-      toast.error('تعذر إعادة ضبط معمل الاختبار. يرجى التحقق من تفاصيل الخطأ أدناه.');
-    } finally {
-      setIsResettingLab(false);
     }
   };
 
@@ -532,22 +499,6 @@ export const CourseBuilderPage: React.FC = () => {
 
         {/* Header Action Buttons */}
         <div className="flex flex-wrap items-center gap-2 self-end md:self-auto">
-          {course.isTestLab && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              leftIcon="refreshCw"
-              onClick={handleResetLab}
-              disabled={isResettingLab || isSaving}
-              className="text-xs font-semibold text-warning-dark border-warning/40 hover:bg-warning/10"
-              title="إعادة ضبط المعمل إلى السيناريوهات الافتراضية الأصلية ومسح المسودات"
-              data-testid="reset-test-lab-btn"
-            >
-              {isResettingLab ? 'جاري إعادة الضبط...' : 'إعادة ضبط المعمل'}
-            </Button>
-          )}
-
           <Button
             type="button"
             variant="outline"
@@ -594,6 +545,7 @@ export const CourseBuilderPage: React.FC = () => {
               size="sm"
               onClick={isDirectPublisher ? handleDirectPublish : handleSubmitForReview}
               disabled={isSubmittingReview || isSaving || isDirty}
+              title={isDirty ? 'يرجى حفظ المسودة أولاً قبل التقديم أو النشر' : undefined}
               className="font-bold text-xs text-primary border-primary/40 hover:bg-primary/10 shadow-2xs gap-1.5"
               data-testid="builder-submit-for-review-btn"
             >
@@ -1009,22 +961,6 @@ export const CourseBuilderPage: React.FC = () => {
 
       {/* Unified Unsaved Changes Leave Confirmation Dialog */}
       {guardDialog}
-
-      {/* Reset Test Lab Confirmation Dialog */}
-      <ConfirmDialog
-        isOpen={isResetLabDialogOpen}
-        title="إعادة ضبط معمل الاختبار"
-        message="هل أنت متأكد من رغبتك في إعادة ضبط معمل تجربة المحتوى إلى حالته الافتراضية؟ سيتم مسح أي مسودة وتعديلات غير محفوظة واستعادة السيناريوهات الاختبارية الستة الأصلية."
-        confirmLabel="إعادة ضبط المعمل"
-        cancelLabel="إلغاء"
-        variant="warning"
-        isConfirming={isResettingLab}
-        onConfirm={executeResetLab}
-        onCancel={() => setIsResetLabDialogOpen(false)}
-        testId="reset-lab-dialog"
-        confirmTestId="confirm-delete-btn"
-        cancelTestId="confirm-cancel-btn"
-      />
 
       {/* Dual-Snapshot Structured Diff Viewer Modal (Phase 7 & Increment 9) */}
       {(isDiffModalOpen || Boolean(selectedHistoryDiffEntry)) && (

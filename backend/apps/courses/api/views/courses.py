@@ -944,9 +944,11 @@ class ApprovalsMySubmissionsView(APIView):
 class AdminCommentsListView(APIView):
     """GET /api/admin/comments — List all comments with optional query, courseId, and reportedOnly filters."""
 
-    permission_classes = [IsAuthenticated, has_capability("comments.ignore_report")]
+    permission_classes = [IsAuthenticated]
 
     def get(self, request: Request):
+        if request.user.role_id not in REVIEWER_ROLES:
+            return error_response("PERMISSION_DENIED", "ليس لديك صلاحية عرض إدارة التعليقات.", status.HTTP_403_FORBIDDEN)
         qs = (
             CourseComment.objects.select_related("author_user", "course")
             .prefetch_related("reports__reporter_user")
@@ -979,9 +981,11 @@ class AdminCommentsListView(APIView):
 class AdminCommentsReportedView(APIView):
     """GET /api/admin/comments/reported."""
 
-    permission_classes = [IsAuthenticated, has_capability("comments.ignore_report")]
+    permission_classes = [IsAuthenticated]
 
     def get(self, request: Request):
+        if request.user.role_id not in REVIEWER_ROLES:
+            return error_response("PERMISSION_DENIED", "ليس لديك صلاحية عرض التعليقات المبلّغ عنها.", status.HTTP_403_FORBIDDEN)
         reported_ids = (
             CourseCommentReport.objects.filter(status="Pending")
             .values_list("comment_id", flat=True)
@@ -999,9 +1003,11 @@ class AdminCommentsReportedView(APIView):
 class AdminCommentsSummaryView(APIView):
     """GET /api/admin/comments/summary."""
 
-    permission_classes = [IsAuthenticated, has_capability("comments.ignore_report")]
+    permission_classes = [IsAuthenticated]
 
     def get(self, request: Request):
+        if request.user.role_id not in REVIEWER_ROLES:
+            return error_response("PERMISSION_DENIED", "ليس لديك صلاحية عرض ملخص التعليقات.", status.HTTP_403_FORBIDDEN)
         total = CourseComment.objects.count()
         reported = CourseCommentReport.objects.filter(status="Pending").values("comment_id").distinct().count()
         return success_response(

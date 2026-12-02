@@ -3,9 +3,33 @@
 > **Document Status:** `ACTIVE — AUTHORITATIVE (LIVING MASTER PLAN)`
 > **Canonical Role:** Single authoritative, continuously maintained execution plan for the MetroLMS project. Explains where the project stands, what is completed, what is in progress, how all remaining work is ordered, dependencies, acceptance criteria, checkpoint governance, and the exact next task.
 > **Current Project Dashboard:** [`docs/project-state/CURRENT.md`](CURRENT.md)
-> **Latest Accepted Checkpoint:** [`CP-012-2026-11-15-wp-5-5-checkpoint-3-closure.md`](checkpoints/CP-012-2026-11-15-wp-5-5-checkpoint-3-closure.md) (`CP-012` — REV6 Phase 5 `WP-5.5` Checkpoint 3 Closure; Frontend Track at `CP-008`)
-> **Next Sequential Checkpoint:** `CP-013` *(per the sequential per-milestone checkpoint rule in [`checkpoints/README.md`](checkpoints/README.md))*
-> **Last Updated:** 2026-11-15 (`REV6 Phase 5 WP-5.5 — Stage 3 / Cluster 3 CLOSED` [`CP-012`]; `WP-5.5 Stage 4: OWNER-APPROVED — CONTENT ACCEPTED — UNFROZEN` [`2026-11-15`]; `WP-5.5 Physical Types Review: CLOSED — COMPLETE WITH DEFERRED ITEMS`; `WP55-PT-01`–`WP55-PT-06` (`D-01`–`D-06`): `OWNER-APPROVED & INTEGRATED (DOC-ONLY)` [`2026-11-15`]; `WP-5.6: BLOCKED — NOT AUTHORIZED`; `Data Dictionary: UNFROZEN`; Frontend Track: `Phase 3` / `WP-3.1` / `T-3.1.1` `READY TO START`)
+> **Latest Accepted Checkpoint:** [`CP-014-2026-12-02-stabilization-tracks-1-to-7-alignment.md`](checkpoints/CP-014-2026-12-02-stabilization-tracks-1-to-7-alignment.md) (`CP-014` — Stabilization Tracks 1–6 Consolidation & Track 7 Governance/Data Dictionary/OpenAPI Alignment; prior: [`CP-013`](checkpoints/CP-013-2026-11-16-wp-5-6-and-phase-5-closure.md))
+> **Next Sequential Checkpoint:** `CP-015` *(RESERVED — blocked until `NO-GO` release blockers `BUG-011`, `OPS-01`, `OPS-02`, `REL-01` are closed and `GO` is issued)*
+> **Overall Release Verdict:** **`NO-GO — Not Eligible for Production Release`** *(Track 8 Independent Exit Gate Audit completed `2026-12-02`; `BUG-011`, `OPS-01`, `OPS-02`, and `REL-01` remain open)*
+> **Last Updated:** `2026-12-02` (Track 8 Independent Pre-Production Exit Gate Verification — `NO-GO`)
+
+---
+
+## Section 0 — Authoritative Full-Stack Stabilization Status (`2026-12-02` — Post-Backend Implementation)
+
+> **Historical Continuity Note:** Sections 1–9 below preserve the original pre-backend Frontend Integration Readiness roadmap (`CP-001`–`CP-013`) untouched for audit history. Following full Django + Microsoft SQL Server backend implementation (`8` modular-monolith apps, `57` custom SQL Server tables, `147` API routes), active project delivery transitioned to the **8-Track Stabilization Program** below (MSW is officially retired; real integration uses Django + Microsoft SQL Server + Playwright).
+
+| Phase / Track | Scope | Status | Authoritative Evidence |
+| :--- | :--- | :---: | :--- |
+| **Sprint 1** | Critical Security Remediation (`BUG-001`–`006`, `BUG-016`) | **COMPLETED** | [`sprint-01-security-remediation.md`](../qa/sprint-01-security-remediation.md) |
+| **Sprint 2** | API Contracts & Business Logic (`BUG-007`–`010`, `012`–`015`, `019`) | **COMPLETED WITH OWNER BLOCKER** | [`sprint-02-contract-remediation.md`](../qa/sprint-02-contract-remediation.md) |
+| **Track 3** | Production Hardening & Env Isolation (`BUG-002`, `BUG-017`) | **COMPLETED** | [`track-03-production-hardening.md`](../qa/track-03-production-hardening.md) |
+| **Track 4** | Database Integrity & Concurrency (`BUG-021`, `BUG-022A`, `BUG-023`) | **COMPLETED** | [`track-04-final-acceptance-report.md`](../qa/track-04-final-acceptance-report.md) |
+| **Track 5** | Frontend Reliability & UX (`BUG-020`, `BUG-022B-D`, `BUG-019` FE, `AuthContext`) | **COMPLETED** | [`track-05-final-acceptance-report.md`](../qa/track-05-final-acceptance-report.md) |
+| **Track 6** | Frontend CI Recovery & Live Browser E2E (`BUG-018`, `BUG-025`) | **COMPLETED** | [`track-06-final-acceptance-report.md`](../qa/track-06-final-acceptance-report.md) |
+| **Track 7** | Governance, Project State, Roadmap, Data Dictionary & OpenAPI Alignment (`BUG-024`) | **COMPLETED (`CP-014`)** | [`track-07-final-acceptance-report.md`](../qa/track-07-final-acceptance-report.md) |
+| **Track 8** | Final Pre-Production Exit Gate Verification | **AUDITED — `NO-GO`** | [`track-08-final-executive-report.md`](../qa/track-08-final-executive-report.md) |
+| **`BUG-011`** | Legacy Reset Content Lab (`POST /api/lecturer/courses/:id/reset-lab`) | **BLOCKED (Owner Decision)** | [`07-prioritized-bug-backlog.md`](../qa/07-prioritized-bug-backlog.md) |
+
+### Remaining Conditions for `GO` & `CP-015` (Post-Track 8 `NO-GO`)
+- **Application Layer Status:** All engineering gates re-verified green (`27/27` SQL Server tests, `0` TS/ESLint errors, `416/416` unit tests, `64/64` clean prod assets, `11/11` Chromium & `11/11` Real Chrome E2E).
+- **4 High Blockers Preventing `GO`:** **`BUG-011`** (Owner decision on Reset Content Lab), **`OPS-01`** (SQL Server backup schedule & restore drill), **`OPS-02`** (external Windows Server IIS ARR TLS & 6h Task Scheduler verification), and **`REL-01`** (clean committed & tagged release candidate).
+- **Checkpoint Rule:** `CP-014` remains the latest accepted checkpoint; `CP-015` is reserved until all 4 blockers are closed and formal `GO` is issued.
 
 ---
 

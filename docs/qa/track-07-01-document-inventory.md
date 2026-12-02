@@ -1,0 +1,21 @@
+# Track 7 — Governance Document Inventory
+
+> **Document ID:** `track-07-01-document-inventory`
+> **Track:** Track 7 — Governance, Project State, Roadmap & Data Dictionary Alignment (`BUG-024`)
+> **Date:** 2026-12-02
+> **Branch & Commit:** `release-clean` @ `8cde1f6` (clean working tree before Track 7 documentation updates)
+
+---
+
+## 1. Canonical Governance & Technical Documentation Inventory
+
+| Document Path | Purpose | Authority | Pre-Track 7 State / Drift Identified | Track 7 Action |
+| :--- | :--- | :--- | :--- | :--- |
+| [`docs/project-state/CURRENT.md`](../project-state/CURRENT.md) | Live project-state dashboard | **Authoritative** | Lagged at `2026-11-16` (`CP-013`), claiming Phase 12 backend was `DEFERRED` and MSW was active while `57` SQL Server tables, 8 Django apps, and Sprints 1–2 / Tracks 3–6 were live. | **Synchronized** to `2026-12-02` (`CP-014`, Sprints 1–2 & Tracks 3–6 completed, Track 7 active, Track 8 pending, `BUG-011` blocked, **`NOT READY FOR PRODUCTION`**). |
+| [`docs/project-state/active-roadmap.md`](../project-state/active-roadmap.md) | Living Master Plan | **Authoritative** | Lagged at `2026-11-15` (`CP-012`), still stating MSW v2 active and Backend deferred. | **Synchronized** with authoritative Stabilization Tracks 1–8 status table while preserving all historical Phases 1–4 & `CP-001`–`CP-013` untouched. |
+| [`docs/project-state/checkpoints/README.md`](../project-state/checkpoints/README.md) & `CP-001`–`CP-013` | Immutable sequential checkpoint ledger | **Authoritative (Append-Only)** | `CP-001`–`CP-013` intact; no checkpoint recorded for Sprints 1–2 & Tracks 3–6 stabilization milestones. | Preserved `CP-001`–`CP-013` untouched; appended **`CP-014-2026-12-02-stabilization-tracks-1-to-7-alignment.md`** and updated Checkpoint Index. |
+| [`docs/02-architecture-and-design/data-models/data-dictionary.md`](../02-architecture-and-design/data-models/data-dictionary.md) | Canonical SQL Server Data Dictionary | **Authoritative** | Frozen at `CP-013` (`54` active entities) before post-`CP-013` migrations added `3` new SQL Server tables (`57` custom tables total) and `17` new columns across `43` applied migrations. | **Appended Track 7 Live SQL Server Reconciliation Addendum** documenting all `57` custom tables (`63` total `dbo` tables), the `3` new tables, and all post-`CP-013` migration columns without rewriting the frozen `CP-013` baseline. |
+| [`docs/03-technical-documentation/api/openapi-specification.yaml`](../03-technical-documentation/api/openapi-specification.yaml) | Canonical OpenAPI 3.1.0 REST API Specification | **Authoritative** | `v0.5.3-draft` (`85` paths / `104` ops) predated Sprint 1–2 & Track 3–5 remediated endpoints (`/api/auth/csrf`, `/api/groups/join`, `/api/courses/{courseId}/archive-zip`, `/api/media/assets/upload`, `/api/media/stream/{ticket}`, quiz submit, comments toggle, optional pagination). | **Synchronized** to `v0.7.0-aligned` covering all remediated Sprint 1–2 / Track 3–5 endpoints, session/CSRF security, optional pagination, `206` media streaming, excluding unsupported `reset-lab` (`BUG-011`), and validated structurally. |
+| [`docs/architecture/decision-register.md`](../architecture/decision-register.md) | Master Owner Decision Register | **Authoritative** | Binding decisions (`D-AUTH-01`, `D-DB-01`, `D-SEC-01`, `D-MEDIA-01`, `D-01`–`D-14`, `OR-DB-01/04`, `API-REC-*`) intact. | Verified alignment in `track-07-04-governance-decision-alignment.md` (zero historical rewrites). |
+| [`docs/qa/07-prioritized-bug-backlog.md`](07-prioritized-bug-backlog.md), [`08-stabilization-roadmap.md`](08-stabilization-roadmap.md), [`09-final-audit-report.md`](09-final-audit-report.md) | QA Master Backlog, Roadmap & Audit Report | **Authoritative (QA)** | Updated through Track 5; `BUG-024` & Track 7 needed closure. | **Synchronized** for Track 7 closure (`BUG-024` FIXED), Track 8 pending, `BUG-011` BLOCKED, **`NOT READY FOR PRODUCTION`**. |
+| `docs/qa/sprint-01-*`, `sprint-02-*`, `track-03-*`, `track-04-*`, `track-05-*`, `track-06-*` | Per-track acceptance & evidence reports | **Historical Evidence** | Complete and verified across Sprints 1–2 and Tracks 3–6. | Preserved intact and cross-linked from `CURRENT.md`, `CP-014`, and traceability matrix. |

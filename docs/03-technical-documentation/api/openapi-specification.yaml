@@ -1,15 +1,21 @@
 openapi: 3.1.0
 info:
-  title: MetroLMS Master REST API Specification (Draft — WP-5.3)
-  version: 0.5.3-draft
+  title: MetroLMS Master REST API Specification (Track 7 Aligned)
+  version: 0.7.0-aligned
   description: >
-    DRAFT OpenAPI 3.1.0 specification for MetroLMS (Django 5+ / DRF / Microsoft SQL Server).
-    Grounded in WP-5.1 Discovery Baseline, WP-5.2 OpenAPI Foundations (METROLMS-API-FOUND-001),
-    Cluster 1 (METROLMS-API-DOM-001), and Cluster 2 (METROLMS-API-DOM-002).
-    NOT FROZEN: Subject to OD-API-01..04, A-03a-1, A-03c-1..3, and WP-5.5 Schema Review Gate.
+    Aligned OpenAPI 3.1.0 specification for MetroLMS (Django 5.2.19 / DRF / Microsoft SQL Server,
+    8 modular-monolith feature apps, 147 live Django /api/ routes / 219 HTTP operations).
+    Synchronized in Track 7 (2026-12-02, CP-014) with Sprint 1–2 & Track 3–5 verified contracts:
+    Django HttpOnly session cookies + CSRF enforcement on login/logout and mutations (BUG-001),
+    media ownership checks (BUG-004), approval executor registry (BUG-007), group QR join (BUG-008),
+    delegated authority (BUG-009), authoritative quiz grading (BUG-010), persisted comments toggle &
+    Main/Refresher comment isolation (BUG-013, courses.0013), revoked enrollment archive-zip guard
+    (BUG-022A), optional pagination (page/pageSize max 200), and protected media HTTP 206 streaming.
+    MSW is officially retired. Unsupported legacy Reset Lab (BUG-011) is intentionally excluded
+    pending explicit Owner decision.
 servers:
   - url: /
-    description: Same-origin Django origin (OD-API-01 versioning pending)
+    description: Same-origin Django origin (Waitress WSGI / IIS reverse proxy)
 
 security:
   - djangoSessionCookie: []
@@ -34,11 +40,18 @@ tags:
   - name: Domain21-Media-Gated
 
 paths:
+  /api/auth/csrf:
+    get:
+      tags: [Domain01-Auth]
+      summary: Issue Django csrftoken cookie prior to login or mutating requests (D-AUTH-01, BUG-001)
+      security: []
+      responses:
+        "200": { description: CSRF cookie issued with production security headers (nosniff, CSP) }
   /api/auth/login:
     post:
       tags: [Domain01-Auth]
-      summary: Authenticate user via phone number and password and issue server-side Django session cookie (D-AUTH-01, D-OWNER-REV-13)
-      security: []
+      summary: Authenticate user via phone number and password and issue server-side Django HttpOnly session cookie (D-AUTH-01, BUG-001, BUG-016)
+      security: [{ djangoCsrfHeader: [] }]
       requestBody:
         required: true
         content:
@@ -50,15 +63,17 @@ paths:
                 phone: { type: string, description: "Globally unique canonical E.164 phone-number login identifier (D-OWNER-REV-13, D-OWNER-REV-18; normalized to E.164 before matching; shared phones prohibited)" }
                 password: { type: string, format: password }
       responses:
-        "200": { description: Authenticated user payload (no client token in prod) }
+        "200": { description: Authenticated user payload (HttpOnly sessionid cookie set; no client token in prod) }
         "401": { $ref: "#/components/responses/UnauthorizedError" }
         "403": { $ref: "#/components/responses/ForbiddenError" }
+        "429": { description: Per-phone or trusted-proxy IP rate limit exceeded (BUG-016) }
   /api/auth/logout:
     post:
       tags: [Domain01-Auth]
-      summary: Destroy server-side session (LOGOUT_CONFIRMED)
+      summary: Destroy server-side session with CSRF enforcement (LOGOUT_CONFIRMED, BUG-001)
       responses:
         "200": { description: "{ status: LOGOUT_CONFIRMED }" }
+        "403": { $ref: "#/components/responses/ForbiddenError" }
   /api/auth/me:
     get:
       tags: [Domain01-Auth]
@@ -803,6 +818,78 @@ paths:
       responses:
         "200": { description: Logically detached (DTO pending A-03c-1) }
 
+  /api/courses/{courseId}/archive-zip:
+    get:
+      tags: [Domain06-Content-Comments]
+      summary: Download course archive ZIP (BUG-022A rejects revoked enrollments early with 403 ENROLLMENT_REQUIRED)
+      security: [{ djangoSessionCookie: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/CourseIdPathParam" }
+      responses:
+        "200": { description: ZIP archive binary stream }
+        "403": { $ref: "#/components/responses/ForbiddenError" }
+        "404": { $ref: "#/components/responses/NotFoundError" }
+
+  /api/courses/{courseId}/items/{itemId}/quiz/submit:
+    post:
+      tags: [Domain11-14-Learning]
+      summary: Authoritative server-side quiz grading & completion submission (BUG-010)
+      parameters:
+        - { $ref: "#/components/parameters/CourseIdPathParam" }
+        - { name: itemId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answers]
+              properties:
+                answers:
+                  type: object
+                  additionalProperties: { type: integer }
+      responses:
+        "200": { description: Graded quiz result with score, passed flag, and updated progress }
+        "400": { $ref: "#/components/responses/BadRequestError" }
+        "403": { $ref: "#/components/responses/ForbiddenError" }
+
+  /api/media/assets/upload:
+    post:
+      tags: [Domain21-Media-Gated]
+      summary: Authenticated multipart media upload returning persisted MediaAsset ID (D-MEDIA-01, BUG-004, BUG-022C/D)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+                courseId: { type: string }
+                groupId: { type: string }
+                folderId: { type: string }
+                mediaRole: { type: string }
+      responses:
+        "201": { description: "{ status: OK, data: { asset: { id, ... } } }" }
+        "400": { $ref: "#/components/responses/BadRequestError" }
+        "403": { $ref: "#/components/responses/ForbiddenError" }
+
+  /api/media/stream/{ticket}:
+    get:
+      tags: [Domain21-Media-Gated]
+      summary: Protected media streaming with HTTP Range / 206 Partial Content support (D-MEDIA-01)
+      security: [{ djangoSessionCookie: [] }]
+      parameters:
+        - { name: ticket, in: path, required: true, schema: { type: string } }
+        - { name: Range, in: header, required: false, schema: { type: string, example: "bytes=0-1048575" } }
+      responses:
+        "200": { description: Full media binary stream }
+        "206": { description: Partial Content byte-range stream with Content-Range header }
+        "401": { $ref: "#/components/responses/UnauthorizedError" }
+        "403": { $ref: "#/components/responses/ForbiddenError" }
+        "404": { $ref: "#/components/responses/NotFoundError" }
+
 components:
   securitySchemes:
     djangoSessionCookie:
@@ -820,7 +907,7 @@ components:
     GroupIdPathParam: { name: groupId, in: path, required: true, schema: { type: string } }
     CycleIdPathParam: { name: cycleId, in: path, required: true, schema: { type: string } }
     PageQueryParam: { name: page, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
-    PageSizeQueryParam: { name: pageSize, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+    PageSizeQueryParam: { name: pageSize, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
   schemas:
     PendingApprovalResponse:
       type: object

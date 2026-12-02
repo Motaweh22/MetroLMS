@@ -764,3 +764,51 @@
 - **Group 4 — `CHECK` Constraints (`52` individual SQL Server `CHECK` constraints + Django validators):** `38` domain/enum/range/XOR/date checks + `4` individual `LessonProgress` telemetry checks (`last_position_seconds`, `furthest_watched_seconds`, `eligible_viewing_seconds`, `watch_count` `>= 0`) + `10` individual non-empty text checks (`User.full_name`, `educational_qualification`, `address`; `HistoricalServiceTrainingRecord.course_name`, `providing_organization`; `Course.title`; `Module.title`; `LessonItem.title`; `CourseCommentReport.reason`; `TrainingGroup.name`). Qualifications: `User.phone_e164` uses `COLLATE Arabic_100_BIN2` + explicit ASCII digits `[0123456789]` + `DATALENGTH(phone_e164) = 26` + `LEN(phone_e164) = 13` + Django `\A\+201[0125][0-9]{8}\Z` (`re.ASCII`); `User.date_of_birth` uses authoritative Django `ZoneInfo("Africa/Cairo")` validation + optional non-deterministic `AT TIME ZONE 'Egypt Standard Time'` SQL `CHECK`; non-empty text uses primary Django `strip()` + `LTRIM(RTRIM(col)) <> N''` (ASCII `U+0020` only); HTTPS URLs (`LessonItem.external_video_url`, `GroupResource.meeting_url`) are Django validators only.
 - **Group 5 — `ISJSON()` Constraints (`9` JSON Fields):** SQL Server 2022 `ISJSON(..., ARRAY)` (`RolePolicy.default_capabilities_json`, `UserPermissionOverride.granted_capabilities_json`, `UserPermissionOverride.denied_capabilities_json`, `DepartmentTrack.allowed_tracks_json`, `QuizDefinition.questions_json`), `ISJSON(..., OBJECT)` (`PendingApprovalRequest.payload_snapshot_json`, `AuditLogEntry.details_snapshot_json` [nullable], `StagedAdminEdit.edit_payload_json`), and untyped `ISJSON(...)` (`ScheduledJobRun.details_json` [nullable, root format unresolved]), plus Django schema validation.
 - **Group 6 — Remaining Physical Types (`24` Fields):** `MediaAsset.size_bytes` (`BIGINT NOT NULL CHECK (size_bytes >= 0)`), `11` `INT` fields (`PublishedCourseVersion.version_number`, `Module.sort_order`, `LessonItem.sort_order`, `LessonItem.duration_seconds`, `TrainingGroup.interval_days`, `GroupRenewalCycle.cycle_number`, `LessonProgress` ×4 telemetry, `ScheduledJobRun.retry_count`), and `12` `BIT` fields (`DelegatedAuthority.is_active`, `AuditLogEntry.is_developer_masked`, `CourseComment.is_author_deleted`, `MediaContentReference.is_visible`, `TrainingGroup.is_archived`, `TrainingGroup.auto_renewal_enabled`, `GroupQrCode.is_enabled`, `CourseAttempt.is_sealed`, `LessonProgress.is_completed`, `NotificationItem.is_read`, `UserWhatsAppVisibility.is_visible`, `ScheduledJob.is_enabled`).
+
+
+---
+
+## Track 7 Addendum — Live Microsoft SQL Server Schema Reconciliation (`2026-12-02`, `CP-014`)
+
+> **Verification Method:** Strictly read-only introspection against live Microsoft SQL Server (`MetroLMS`, `dbo` schema, `INFORMATION_SCHEMA.TABLES`) and Django 5.2.19 model registry (`apps.get_models()`) on `release-clean` @ `8cde1f6`.
+> **Preservation Rule:** The frozen `CP-013` Data Dictionary baseline (`54` active entities / `305` columns) above is preserved untouched for historical auditability. This addendum records the verified post-`CP-013` delta (`+3` tables, `43` applied custom migrations total) so the canonical Data Dictionary reflects the exact live SQL Server schema (**`57` custom application tables / `63` total `dbo` tables**, including `6` Django system tables: `django_migrations`, `django_content_type`, `django_session`, `auth_permission`, `auth_group`, `auth_group_permissions`).
+
+### 1. Applied Migration Traceability per Feature App (`43` Custom Migrations)
+
+| Django App | Applied Migrations | Latest Verified Migration | Custom SQL Server Tables (`dbo`) |
+| :--- | ---: | :--- | ---: |
+| `communications` | 4 | `0004_notificationitem_action_required_and_more` | 5 |
+| `courses` | 13 | `0013_coursecomment_is_refresher` | 17 |
+| `governance` | 2 | `0002_sqlserver_constraints` | 2 |
+| `groups` | 5 | `0005_groupcourseassignment_course_role` | 8 |
+| `identity` | 7 | `0007_user_full_name_en` | 7 |
+| `learning` | 3 | `0003_courseattempt_refresher_completed_items` | 5 |
+| `media` | 1 | `0001_initial` | 2 |
+| `organization` | 8 | `0008_seed_leadership_titles` | 11 |
+| **Total** | **43** | — | **57** |
+
+### 2. Three New Verified SQL Server Tables Added Post-`CP-013` (`54 -> 57`)
+
+| Application | Model | SQL Server Table (`dbo`) | Key Columns & Relationships | Introducing Migration | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `courses` | `CourseQrCode` | `courses_courseqrcode` | `id` (BIGINT PK), `course_id` (FK -> `courses_course`, unique), `token` (NVARCHAR), `is_enabled` (BIT), `qr_mode` (NVARCHAR), `expires_at` (DATETIME2 NULL), `updated_at` (DATETIME2) | `courses.0004_courseqrcode_course_access_mode_and_more` | Course-level QR enrollment configuration (`LecturerCourseQrSettingsView`). |
+| `courses` | `CourseAudienceLeadership` | `courses_courseaudienceleadership` | `id` (BIGINT PK), `course_id` (FK -> `courses_course`), `leadership_title` (NVARCHAR) | `courses.0005_courseaudienceleadership` | Course audience targeting by leadership title (`BUG-003` enrollment eligibility). |
+| `organization` | `LeadershipTitleCatalog` | `organization_leadershiptitlecatalog` | `id` (BIGINT PK), `code` / `name_ar` (NVARCHAR, unique) | `organization.0007_leadershiptitlecatalog` (+ `0008_seed_leadership_titles`) | Managed catalog of Cairo Metro leadership titles. |
+
+### 3. Verified Post-`CP-013` Column Additions on Existing SQL Server Tables
+
+| SQL Server Table (`dbo`) | Added Column(s) | Migration | Purpose |
+| :--- | :--- | :--- | :--- |
+| `courses_course` | `access_mode`, `comments_enabled` | `courses.0004`, `courses.0012_course_comments_enabled` | Targeted/hidden course access (`BUG-003`) & persisted discussion toggle (`BUG-013`). |
+| `courses_coursedraft` & `courses_publishedcourseversion` | `refresher_config_json`, `course_zip_policy`, `cover_type`, `cover_color` | `courses.0008`, `courses.0009`, `courses.0011` | Refresher course configuration, ZIP download policy (`BUG-022A`), and course cover theme. |
+| `courses_lessonitem` | `download_policy`, `description` | `courses.0006`, `courses.0007`, `courses.0010` | Per-lesson download policy and lesson description. |
+| `courses_coursecomment` | `is_refresher` (BIT NOT NULL DEFAULT 0) | `courses.0013_coursecomment_is_refresher` | Strict isolation between Main vs Refresher course discussion comments. |
+| `groups_traininggroup` | `description` | `groups.0004_traininggroup_description` | Training group description text. |
+| `groups_groupcourseassignment` | `course_role` (`core` / `reminder`) | `groups.0005_groupcourseassignment_course_role` | Distinguishes core vs refresher/reminder course assignments per group cycle. |
+| `identity_user` | `leadership_title`, `gender`, `employee_number`, `full_name_en` | `identity.0004`–`0007` | Extended Cairo Metro employee profile fields. |
+| `learning_courseattempt` | `refresher_completed_item_ids_json` | `learning.0003_courseattempt_refresher_completed_items` | Persists completed refresher-only extra items per attempt (row-locked in Track 4). |
+| `communications_notificationitem` | `action_required`, `notif_type`, `target_url`, `metadata_json` | `communications.0004_notificationitem_action_required_and_more` | Actionable review/moderation notifications (read-only on `GET` in Track 4). |
+
+### 4. Verified Deletion & Integrity Semantics (`D-01` / `D-02` / `D-03`)
+
+- All user-owned child tables use `ON DELETE NO ACTION` with explicit ordered transactional cleanup in `user_deletion_service.py` (`User.select_for_update()`), auto-cancelling open `PendingApprovalRequest` rows (`execution_status='Cancelled'`, `BUG-021`), anonymizing `CourseComment` (`author_user=NULL, is_author_deleted=1`, `D-02`), detaching `CertificateRecord` (`course_attempt=NULL`), blocking primary lecturer deletion (`409`, `D-03`), and preserving immutable `AuditLogEntry` rows.

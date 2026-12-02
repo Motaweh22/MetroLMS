@@ -284,6 +284,31 @@ class DelegatedAuthorityView(APIView):
                         "capabilityCount": len(delegatable_caps) if raw_enabled else 0,
                     },
                 )
+            if target.id != request.user.id and target.status == "Active":
+                from apps.communications.services.communications_service import send_notification
+
+                send_notification(
+                    user=target,
+                    title=(
+                        "تم تفعيل تفويض الصلاحيات المباشرة"
+                        if raw_enabled
+                        else "تم إلغاء تفويض الصلاحيات المباشرة"
+                    ),
+                    body=(
+                        f"قام «{request.user.full_name}» بتفعيل تفويض الصلاحيات المباشرة لحسابك ({len(delegatable_caps)} صلاحية)."
+                        if raw_enabled
+                        else f"قام «{request.user.full_name}» بإلغاء تفويض الصلاحيات المباشرة عن حسابك؛ ستعود العمليات الحساسة لنظام الموافقة."
+                    ),
+                    notif_type="general_alert",
+                    target_url="/admin/permissions",
+                    action_required=False,
+                    metadata={
+                        "actorId": str(request.user.id),
+                        "actorName": request.user.full_name,
+                        "actorRole": request.user.role_id,
+                        "delegationEnabled": raw_enabled,
+                    },
+                )
             qs = DelegatedAuthority.objects.filter(user=target, is_active=True).order_by("id")
             return success_response(
                 {
@@ -326,6 +351,23 @@ class DelegatedAuthorityView(APIView):
                     target_entity_id=str(target.id),
                     details_snapshot={"capabilityKey": capability_key},
                 )
+            if target.id != request.user.id and target.status == "Active":
+                from apps.communications.services.communications_service import send_notification
+
+                send_notification(
+                    user=target,
+                    title="تم سحب صلاحية مفوّضة من حسابك",
+                    body=f"قام «{request.user.full_name}» بإلغاء تفويض الصلاحية ({capability_key}) عن حسابك.",
+                    notif_type="general_alert",
+                    target_url="/admin/permissions",
+                    action_required=False,
+                    metadata={
+                        "actorId": str(request.user.id),
+                        "actorName": request.user.full_name,
+                        "capabilityKey": capability_key,
+                        "delegationEnabled": False,
+                    },
+                )
             qs = DelegatedAuthority.objects.filter(user=target, is_active=True).order_by("id")
             return success_response(
                 {
@@ -355,6 +397,23 @@ class DelegatedAuthorityView(APIView):
                 target_entity_id=str(target.id),
                 details_snapshot={"capabilityKey": capability_key},
             )
+        if target.id != request.user.id and target.status == "Active":
+            from apps.communications.services.communications_service import send_notification
+
+            send_notification(
+                user=target,
+                title="تم منحك صلاحية مفوّضة جديدة",
+                body=f"قام «{request.user.full_name}» بتفويض الصلاحية ({capability_key}) لحسابك.",
+                notif_type="general_alert",
+                target_url="/admin/permissions",
+                action_required=False,
+                metadata={
+                    "actorId": str(request.user.id),
+                    "actorName": request.user.full_name,
+                    "capabilityKey": capability_key,
+                    "delegationEnabled": True,
+                },
+            )
         qs = DelegatedAuthority.objects.filter(user=target, is_active=True).order_by("id")
         return success_response(
             {
@@ -380,5 +439,22 @@ class DelegatedAuthorityView(APIView):
         ).update(is_active=False)
         if not updated:
             return error_response("RESOURCE_NOT_FOUND", "المورد المطلوب غير موجود أو تم نقله.", status.HTTP_404_NOT_FOUND)
+        if target.id != request.user.id and target.status == "Active":
+            from apps.communications.services.communications_service import send_notification
+
+            send_notification(
+                user=target,
+                title="تم سحب صلاحية مفوّضة من حسابك",
+                body=f"قام «{request.user.full_name}» بإلغاء تفويض الصلاحية ({capability_key}) عن حسابك.",
+                notif_type="general_alert",
+                target_url="/admin/permissions",
+                action_required=False,
+                metadata={
+                    "actorId": str(request.user.id),
+                    "actorName": request.user.full_name,
+                    "capabilityKey": capability_key,
+                    "delegationEnabled": False,
+                },
+            )
         return success_response({"revoked": True, "capabilityKey": capability_key})
 

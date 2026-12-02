@@ -60,20 +60,18 @@
 
 ---
 
-## Track 7 — Governance, Roadmap & Data Dictionary Alignment (**P2 — Medium**)
+## Track 7 — Governance, Roadmap & Data Dictionary Alignment (**COMPLETED IN TRACK 7 — `CP-014` & Live SQL Server Schema / OpenAPI Verified**)
 
-- **Items Addressed:** `BUG-024` (Stale `CURRENT.md`, `active-roadmap.md`, 57 tables vs 54 frozen Data Dictionary, `backend-implementation-roadmap.md`).
-- **Proposed Fixes:** Update `CURRENT.md` and `active-roadmap.md` checkpoints (`CP-*`) and sync `data-dictionary.md` + `openapi-specification.yaml` with actual schema/endpoint updates implemented during Tracks 1–6.
-- **Dependencies:** Tracks 1–6.
-- **Acceptance Criteria:** Zero contradiction between repository code/migrations (`57` tables) and governance documentation.
+- **Items Addressed:** `BUG-024` (**FIXED** — synchronized `CURRENT.md`, `active-roadmap.md` §0, `checkpoints/README.md` + immutable `CP-014`, `data-dictionary.md` with verified `57` custom SQL Server tables / `43` applied migrations addendum, and `openapi-specification.yaml` `v0.7.0-aligned` excluding unsupported `BUG-011` `reset-lab`).
+- **Acceptance Criteria Status:** Read-only live SQL Server (`MetroLMS`) & Django introspection verified; OpenAPI structural check passed (`0` duplicate paths, `0` missing `$ref`s); zero source-code edits or migrations; all 7 Track 7 QA deliverables published (`docs/qa/track-07-final-acceptance-report.md`). Track 8 remains `PENDING` and `BUG-011` remains `BLOCKED`.
 
 ---
 
-## Track 8 — Pre-Production Exit Gate Verification (**Release Gate**)
+## Track 8 — Pre-Production Exit Gate Verification (**AUDIT COMPLETED — RELEASE VERDICT: `NO-GO — Not Eligible for Production Release`**)
 
-Production sign-off requires **all** of the following verified post-fix on clean staging (`test_MetroLMS` / staging SQL Server + IIS/Waitress):
-1. `npx tsc -b --noEmit` exits `0`, `npm run lint` exits `0`, `npm test` passes `100%`.
-2. `verify-production-cleanliness.mjs` confirms zero test passwords, zero MSW stores, and zero test pickers in `frontend/dist/`.
-3. `python manage.py test` and live HTTP security regression suite pass `100%` against SQL Server.
-4. Real headless Chrome / Playwright suite passes all 6 role journeys end-to-end (including `<video>` `206` playback, PDF iframe/blob preview, Login CSRF `403`, Media IDOR `403`, Targeted enrollment `403`, Governance approval DB execution, Group QR join, and Quiz grading).
-5. `production.py` settings, TLS/HSTS/CSP headers, and Windows Event/file logging verified live.
+- **Independent Re-Verification Executed (`2026-12-02`):**
+  1. **Backend & Microsoft SQL Server:** `manage.py check --settings=config.settings.production` (`0` issues), `showmigrations --plan` (`0` unapplied of `43` custom migrations), and `27/27` full SQL Server regression tests passed in `322.121s` (`10/10` Track 4 concurrency/hygiene + `11/11` Sprint 2 + `6/6` Track 3).
+  2. **Frontend CI & Dual-Build Cleanliness:** `typecheck:prod` (`0` errors), `lint:prod` (`0` errors, `11` Fast Refresh hints), `test:unit` (`35/35` files, `416/416` tests), `dist-prod` (`64/64` assets clean, `0` violations), and `dist-staging` (`STAGING_HAS_CARDS=True`).
+  3. **Full Browser E2E (Real Django `production.py` + Live SQL Server):** Playwright Chromium **`11/11` passed (`2.1m`)** and Real Google Chrome **`11/11` passed (`2.7m`)** (`TRACK8_PW_GATE: CHROMIUM=0 CHROME=0`).
+  4. **Governance & Contracts:** `57/57` custom SQL Server tables documented in `data-dictionary.md`; `openapi-specification.yaml` (`v0.7.0-aligned`, `100%` public/auth ops documented).
+- **Why Release Verdict Remains `NO-GO` (`CP-015` Reserved):** Four High-severity blockers remain open — **`BUG-011`** (Reset Content Lab Owner decision), **`OPS-01`** (SQL Server backup schedule & verified restore drill), **`OPS-02`** (dedicated external Windows Server IIS ARR TLS host & 6h Task Scheduler verification), and **`REL-01`** (clean committed & tagged release artifact). See [`docs/qa/track-08-final-executive-report.md`](track-08-final-executive-report.md).

@@ -15,6 +15,7 @@ export const CoursePerformancePage: React.FC = () => {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [onlyLate, setOnlyLate] = useState<boolean>(false);
 
   const loadReport = useCallback(async () => {
     if (!courseId) return;
@@ -39,7 +40,10 @@ export const CoursePerformancePage: React.FC = () => {
     }
   }, [loadReport, previewRole]);
 
+  const lateCount = (report?.trainees || []).filter((t) => t.status === 'late').length;
+
   const filteredTrainees = (report?.trainees || []).filter((t) => {
+    if (onlyLate && t.status !== 'late') return false;
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase().trim();
     return (
@@ -217,15 +221,30 @@ export const CoursePerformancePage: React.FC = () => {
             <span className="text-xs font-normal text-text-muted">({filteredTrainees.length} متدرب)</span>
           </h2>
 
-          <div className="w-full sm:w-72">
-            <input
-              type="text"
-              placeholder="بحث بالاسم، الوظيفة، أو الهاتف..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full px-3 py-2 text-xs border border-border rounded-lg bg-surface text-text focus:outline-none focus:ring-2 focus:ring-primary/40"
-              data-testid="trainee-search-input"
-            />
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={() => setOnlyLate((prev) => !prev)}
+              className={`px-3 py-2 text-xs font-bold rounded-lg border transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                onlyLate
+                  ? 'bg-danger text-white border-danger shadow-xs'
+                  : 'bg-surface text-text-muted border-border hover:border-danger/40 hover:text-danger'
+              }`}
+              data-testid="filter-only-late-btn"
+            >
+              <Icon name="clock" size="sm" />
+              <span>المتأخرون فقط ({lateCount})</span>
+            </button>
+            <div className="w-full sm:w-72">
+              <input
+                type="text"
+                placeholder="بحث بالاسم، الوظيفة، أو الهاتف..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full px-3 py-2 text-xs border border-border rounded-lg bg-surface text-text focus:outline-none focus:ring-2 focus:ring-primary/40"
+                data-testid="trainee-search-input"
+              />
+            </div>
           </div>
         </div>
 

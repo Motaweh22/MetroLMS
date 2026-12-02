@@ -44,6 +44,31 @@ export function detectGenderFromNationalId(nationalId: string): UserGender | nul
   return digit13 % 2 === 0 ? 'female' : 'male';
 }
 
+export function detectDateOfBirthFromNationalId(nationalId: string): string | null {
+  const clean = nationalId.trim();
+  if (!/^\d{14}$/.test(clean)) return null;
+  const centuryDigit = clean[0];
+  const centuryBase = centuryDigit === '2' ? 1900 : centuryDigit === '3' ? 2000 : null;
+  if (centuryBase === null) return null;
+  const year = centuryBase + parseInt(clean.slice(1, 3), 10);
+  const month = parseInt(clean.slice(3, 5), 10);
+  const day = parseInt(clean.slice(5, 7), 10);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const candidate = new Date(Date.UTC(year, month - 1, day));
+  if (
+    candidate.getUTCFullYear() !== year ||
+    candidate.getUTCMonth() !== month - 1 ||
+    candidate.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  const today = new Date();
+  if (candidate.getTime() > today.getTime()) return null;
+  const mm = String(month).padStart(2, '0');
+  const dd = String(day).padStart(2, '0');
+  return `${year}-${mm}-${dd}`;
+}
+
 export function getUserInitials(name?: string | null): string {
   const clean = (name || '').trim();
   if (!clean) return 'م';
