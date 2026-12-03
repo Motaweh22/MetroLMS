@@ -355,10 +355,16 @@ class AdminUserListView(APIView):
             return error_response("VALIDATION_ERROR", "الاسم ورقم الهاتف مطلوبان.", status.HTTP_400_BAD_REQUEST)
         if role_id not in {"super_admin", "admin", "assistant_admin", "lecturer", "trainee"}:
             return error_response("VALIDATION_ERROR", "الدور المحدد غير صالح.", status.HTTP_400_BAD_REQUEST)
-        if role_id in {"super_admin", "admin"} and request.user.role_id not in {"developer", "super_admin"}:
+        if role_id == "super_admin" and request.user.role_id != "developer":
             return error_response(
                 "PERMISSION_DENIED",
-                "إنشاء حسابات مديري النظام أو المدير الأعلى مقتصر على المدير الأعلى أو المطور.",
+                "إنشاء حسابات المدير الأعلى مقتصر على المطور فقط.",
+                status.HTTP_403_FORBIDDEN,
+            )
+        if role_id == "admin" and request.user.role_id not in {"developer", "super_admin"}:
+            return error_response(
+                "PERMISSION_DENIED",
+                "إنشاء حسابات مديري النظام مقتصر على المدير الأعلى أو المطور.",
                 status.HTTP_403_FORBIDDEN,
             )
 
@@ -1139,7 +1145,7 @@ class AdminUserTranscriptView(APIView):
             elig=Sum("eligible_viewing_seconds"),
             furthest=Sum("furthest_watched_seconds"),
         )
-        total_secs = max(int(agg.get("elig") or 0), int(agg.get("furthest") or 0))
+        total_secs = int(agg.get("elig") or 0) or int(agg.get("furthest") or 0)
         total_learning_hours = round(total_secs / 3600.0, 1)
 
         return success_response(

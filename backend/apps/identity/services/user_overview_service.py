@@ -154,7 +154,7 @@ def get_user_courses_and_groups_overview(target_user: User) -> dict:
 
     # 4. Member training groups (GroupMembership)
     memberships = (
-        GroupMembership.objects.filter(user=target_user)
+        GroupMembership.objects.filter(user=target_user, training_group__is_archived=False)
         .select_related("training_group")
         .order_by("-joined_at", "-id")
     )

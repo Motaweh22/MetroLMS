@@ -94,11 +94,26 @@ def evaluate_protected_invariant(
                 "غير مصرح: حسابات مديري النظام الأعلى محمية ولا يمكن تعديلها إلا عبر المطور.",
             )
 
-        # INV-R3 / INV-R6: Only super_admin or developer can create/mutate/delete admin accounts
+        # INV-R2 / OD-01: Only developer can assign super_admin role
+        if new_role == "super_admin" and actor_role != "developer":
+            return (
+                False,
+                "INV-R2",
+                "غير مصرح: تعيين دور مدير النظام الأعلى يقتصر على المطور فقط.",
+            )
+
+        # INV-R3 / INV-R6: Only super_admin or developer can create/mutate/delete/configure admin accounts
         if (
-            (target_role == "admin" or new_role == "admin" or new_role == "super_admin")
+            (target_role == "admin" or new_role == "admin")
             and actor_role not in {"developer", "super_admin"}
-            and capability in {"users.create", "users.change_role", "users.change_status", "users.delete"}
+            and capability
+            in {
+                "users.create",
+                "users.change_role",
+                "users.change_status",
+                "users.delete",
+                "permissions.configure_users",
+            }
         ):
             return (
                 False,
@@ -106,7 +121,13 @@ def evaluate_protected_invariant(
                 "غير مصرح: تعيين أو تعديل حسابات مديري النظام يقتصر على مدير النظام الأعلى أو المطور.",
             )
 
-    if new_role in {"admin", "super_admin"} and actor_role not in {"developer", "super_admin"}:
+    if new_role == "super_admin" and actor_role != "developer":
+        return (
+            False,
+            "INV-R2",
+            "غير مصرح: تعيين دور مدير النظام الأعلى يقتصر على المطور فقط.",
+        )
+    if new_role == "admin" and actor_role not in {"developer", "super_admin"}:
         return (
             False,
             "INV-R3",

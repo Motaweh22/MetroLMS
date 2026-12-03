@@ -195,6 +195,8 @@ class AuditLogListView(APIView):
         actor_id = (request.query_params.get("actorId") or "").strip()
         if actor_id:
             qs = qs.filter(actor_user_id=actor_id)
+            if request.user.role_id != "developer":
+                qs = qs.exclude(is_developer_masked=True)
         severity = (request.query_params.get("severity") or "").strip().lower()
         if severity == "critical":
             qs = qs.filter(

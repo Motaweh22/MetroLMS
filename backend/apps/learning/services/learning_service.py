@@ -706,7 +706,11 @@ def record_lesson_activity(
                 "updated_at",
             ]
         )
-    return lp, compute_course_progress(attempt)
+    progress = compute_course_progress(attempt)
+    if progress["totalLessons"] > 0 and progress["progressPercent"] == 100 and not attempt.is_sealed:
+        attempt.is_sealed = True
+        attempt.save(update_fields=["is_sealed"])
+    return lp, progress
 
 
 @transaction.atomic
@@ -743,5 +747,9 @@ def mark_lesson_complete(
         lp.is_completed = True
         lp.updated_at = now
         lp.save(update_fields=["is_completed", "updated_at"])
-    return lp, compute_course_progress(attempt)
+    progress = compute_course_progress(attempt)
+    if progress["totalLessons"] > 0 and progress["progressPercent"] == 100 and not attempt.is_sealed:
+        attempt.is_sealed = True
+        attempt.save(update_fields=["is_sealed"])
+    return lp, progress
 

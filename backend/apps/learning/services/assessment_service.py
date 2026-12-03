@@ -174,13 +174,35 @@ def issue_certificate_for_attempt(*, actor: User, course_attempt_id: int) -> tup
     if attempt is None:
         raise AssessmentDomainError("RESOURCE_NOT_FOUND", "المحاولة المطلوبة غير موجودة.", 404)
 
-    if not EnrollmentSourceGrant.objects.filter(enrollment=attempt.enrollment).exists():
+    grants = list(
+        EnrollmentSourceGrant.objects.filter(enrollment=attempt.enrollment).select_related("training_group")
+    )
+    if not grants:
         raise AssessmentDomainError("ACCESS_REVOKED", "تم إيقاف صلاحية الوصول لهذه الدورة.", 403)
+
+    now = timezone.now()
+    # Enforce post-deadline keep_no_cert: block certificate if all grants come from expired/archived groups
+    has_cert_eligible_grant = any(
+        g.source_type != "group"
+        or (
+            g.training_group is not None
+            and not g.training_group.is_archived
+            and (g.training_group.deadline_datetime is None or g.training_group.deadline_datetime > now)
+        )
+        for g in grants
+    )
+    if not has_cert_eligible_grant:
+        raise AssessmentDomainError(
+            "POST_DEADLINE_CERT_BLOCKED",
+            "انتهت المهلة الزمنية للمجموعة التدريبية؛ يمكنك استكمال التعلم بدون إصدار شهادة.",
+            403,
+        )
 
     if CertificateRecord.objects.filter(course_attempt=attempt).exists():
         raise AssessmentDomainError("CERTIFICATE_ALREADY_ISSUED", "تم إصدار شهادة لهذه المحاولة بالفعل.", 409)
 
-    progress = compute_course_progress(attempt)
+    is_refresher_course = attempt.published_version.course.course_type == "reminder"
+    progress = compute_course_progress(attempt, is_refresher=is_refresher_course)
     if progress["totalLessons"] == 0 or progress["completedLessons"] < progress["totalLessons"]:
         raise AssessmentDomainError(
             "COURSE_NOT_COMPLETED",
@@ -188,9 +210,12 @@ def issue_certificate_for_attempt(*, actor: User, course_attempt_id: int) -> tup
             409,
         )
 
+    if not attempt.is_sealed:
+        attempt.is_sealed = True
+        attempt.save(update_fields=["is_sealed"])
+
     raw_code = secrets.token_urlsafe(24)
     token_hash = hashlib.sha256(raw_code.encode("utf-8")).digest()
-    now = timezone.now()
     pub = attempt.published_version
     serial = f"MLMS-{pub.course_id}-V{pub.version_number}-{attempt.id}"
 
@@ -264,9 +289,10 @@ def revoke_certificate(*, actor: User, certificate_id: int, reason: str = "") ->
 def get_lecturer_course_performance(*, course: Course) -> dict:
     """Return per-learner performance & certificate summary for a course."""
     enrollments = list(
-        Enrollment.objects.filter(course=course)
+        Enrollment.objects.filter(course=course, source_grants__isnull=False)
         .select_related("user")
         .prefetch_related("source_grants", "attempts__certificates")
+        .distinct()
         .order_by("id")
     )
     user_ids = [enr.user_id for enr in enrollments]

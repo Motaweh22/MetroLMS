@@ -212,6 +212,18 @@ def save_course_draft(
         raise CourseDomainError("VALIDATION_ERROR", "عنوان الدورة مطلوب.", status_code=400) from exc
     now = timezone.now()
 
+    if course.lifecycle_status == "Archived":
+        raise CourseDomainError("COURSE_ARCHIVED", "لا يمكن تعديل مسودة دورة مؤرشفة.", status_code=409)
+    if (
+        actor.role_id not in {"developer", "super_admin", "admin"}
+        and CourseReviewSubmission.objects.filter(course=course, review_status="Pending").exists()
+    ):
+        raise CourseDomainError(
+            "COURSE_IN_REVIEW",
+            "المقرر قيد المراجعة حالياً ولا يمكن تعديل مسودته حتى صدور قرار المراجعة.",
+            status_code=409,
+        )
+
     defaults: dict[str, Any] = {
         "title_snapshot": norm_title,
         "updated_at": now,
@@ -727,6 +739,8 @@ def is_course_visible_to_trainee(user: User, course: Course) -> bool:
         return True
     if GroupCourseAssignment.objects.filter(
         course=course,
+        group_renewal_cycle__training_group__is_archived=False,
+        group_renewal_cycle__cycle_status="Active",
         group_renewal_cycle__training_group__memberships__user=user,
     ).exists():
         return True

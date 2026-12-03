@@ -184,14 +184,44 @@ def renew_training_group(*, actor: User | None, group_id: int, is_automatic: boo
     )
     if active_cycle is not None:
         from apps.groups.models import GroupCourseAssignment
+        from apps.learning.models import CourseAttempt, Enrollment
+        from apps.learning.services.learning_service import LearningDomainError, enroll_user_in_course, start_new_attempt
 
-        prev_assignments = list(active_cycle.course_assignments.all().order_by("id"))
+        prev_assignments = list(active_cycle.course_assignments.select_related("course").order_by("id"))
         for ca in prev_assignments:
             GroupCourseAssignment.objects.get_or_create(
                 group_renewal_cycle=new_cycle,
                 course_id=ca.course_id,
                 defaults={"course_role": getattr(ca, "course_role", "core")},
             )
+        # Seal prior cycle attempts & create fresh 0% attempts bound to new_cycle for existing members
+        member_users = [m.user for m in GroupMembership.objects.filter(training_group=group).select_related("user")]
+        course_ids = [ca.course_id for ca in prev_assignments]
+        if member_users and course_ids:
+            CourseAttempt.objects.filter(
+                enrollment__user__in=member_users,
+                enrollment__course_id__in=course_ids,
+                is_sealed=False,
+            ).update(is_sealed=True)
+            for member_user in member_users:
+                for ca in prev_assignments:
+                    try:
+                        enr = enroll_user_in_course(
+                            actor=actor,
+                            user=member_user,
+                            course=ca.course,
+                            source_type="group",
+                            training_group=group,
+                            group_renewal_cycle=new_cycle,
+                            allow_privileged_source=True,
+                        )
+                        start_new_attempt(
+                            actor=actor,
+                            enrollment=enr,
+                            group_renewal_cycle=new_cycle,
+                        )
+                    except LearningDomainError:
+                        pass
     group.deadline_datetime = new_deadline
     group.next_scheduled_renewal_date = new_deadline if group.auto_renewal_enabled else None
     group.save(update_fields=["deadline_datetime", "next_scheduled_renewal_date"])
@@ -274,6 +304,8 @@ def decide_join_request(*, actor: User, join_request: GroupJoinRequest, decision
         return locked
     if decision != "approve":
         raise GroupDomainError("INVALID_DECISION", "يجب أن يكون القرار approve أو reject.")
+    if locked_group.is_archived:
+        raise GroupDomainError("GROUP_ARCHIVED", "لا يمكن قبول طلبات الانضمام لمجموعة مؤرشفة.", 409)
 
     locked.request_status = "Approved"
     locked.save(update_fields=["request_status", "decided_at"])

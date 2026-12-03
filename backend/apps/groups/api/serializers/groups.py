@@ -142,7 +142,11 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
         ]
 
     def get_operationalStatus(self, obj: TrainingGroup) -> str:
-        return "expired" if obj.is_archived else "active"
+        if obj.is_archived:
+            return "expired"
+        if obj.deadline_datetime and obj.deadline_datetime <= timezone.now():
+            return "expired"
+        return "active"
 
     def get_adminStatus(self, obj: TrainingGroup) -> str:
         return "archived" if obj.is_archived else "active"

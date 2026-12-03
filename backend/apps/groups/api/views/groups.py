@@ -427,7 +427,11 @@ class AdminGroupRenewView(APIView):
                 if timezone.is_naive(parsed_dl):
                     parsed_dl = timezone.make_aware(parsed_dl, timezone.get_current_timezone())
                 group.deadline_datetime = parsed_dl
-                group.save(update_fields=["deadline_datetime"])
+                if group.auto_renewal_enabled:
+                    group.next_scheduled_renewal_date = parsed_dl
+                group.save(update_fields=["deadline_datetime", "next_scheduled_renewal_date"])
+                new_cycle.deadline_datetime = parsed_dl
+                new_cycle.save(update_fields=["deadline_datetime"])
 
         group.refresh_from_db()
         cycle_data = GroupRenewalCycleSerializer(new_cycle).data
@@ -585,7 +589,12 @@ class GroupJoinRequestDecideView(APIView):
         try:
             check_group_write_permission(request.user, join_req.training_group, "groups.review_join_requests")
             raw_decision = str(request.data.get("decision", "")).strip().lower()
-            normalized_decision = {"approved": "Approved", "rejected": "Rejected"}.get(raw_decision, str(request.data.get("decision", "")))
+            normalized_decision = {
+                "approve": "approve",
+                "approved": "approve",
+                "reject": "reject",
+                "rejected": "reject",
+            }.get(raw_decision, raw_decision)
             decided = decide_join_request(
                 actor=request.user,
                 join_request=join_req,
@@ -1965,13 +1974,14 @@ class GroupQrToggleView(APIView):
         qr = GroupQrCode.objects.filter(training_group=group).first()
         now = timezone.now()
         if qr is None:
+            import hashlib
             import secrets
 
+            raw_token = secrets.token_urlsafe(24)
             qr = GroupQrCode.objects.create(
                 training_group=group,
-                token=secrets.token_urlsafe(16),
+                token_hash=hashlib.sha256(raw_token.encode("utf-8")).hexdigest(),
                 is_enabled=is_open,
-                created_at=now,
                 updated_at=now,
             )
         else:

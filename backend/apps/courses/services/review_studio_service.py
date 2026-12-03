@@ -528,16 +528,17 @@ def _apply_staged_patch_to_course_and_draft(*, course: Course, patched: dict[str
     now = timezone.now()
     course_update_fields: list[str] = []
 
-    if isinstance(patched.get("title"), str) and patched["title"].strip():
-        course.title = normalize_nfc_stripped(patched["title"])
-        course_update_fields.append("title")
-    if "description" in patched and isinstance(patched["description"], str):
-        course.description = normalize_nfc_preserve_whitespace(patched["description"])
-        course_update_fields.append("description")
-    if course_update_fields:
-        course.updated_at = now
-        course_update_fields.append("updated_at")
-        course.save(update_fields=course_update_fields)
+    if course.lifecycle_status != "Published":
+        if isinstance(patched.get("title"), str) and patched["title"].strip():
+            course.title = normalize_nfc_stripped(patched["title"])
+            course_update_fields.append("title")
+        if "description" in patched and isinstance(patched["description"], str):
+            course.description = normalize_nfc_preserve_whitespace(patched["description"])
+            course_update_fields.append("description")
+        if course_update_fields:
+            course.updated_at = now
+            course_update_fields.append("updated_at")
+            course.save(update_fields=course_update_fields)
 
     draft = CourseDraft.objects.filter(course=course).first()
     raw_chapters = patched.get("chapters") if "chapters" in patched else patched.get("modules")

@@ -1419,15 +1419,19 @@ class CourseQrJoinView(APIView):
 
         enrolled = False
         if qr.qr_mode in {"auto_enroll", "direct_enroll"}:
-            from apps.learning.services.learning_service import enroll_user_in_course
+            from apps.learning.services.learning_service import LearningDomainError, enroll_user_in_course
 
-            enroll_user_in_course(
-                actor=request.user,
-                user=request.user,
-                course=course,
-                source_type="qr_code",
-                allow_privileged_source=True,
-            )
+            try:
+                enroll_user_in_course(
+                    actor=request.user,
+                    user=request.user,
+                    course=course,
+                    source_type="qr_code",
+                    allow_privileged_source=True,
+                )
+                enrolled = True
+            except LearningDomainError as exc:
+                return error_response(exc.code, exc.message, exc.status_code)
             enrolled = True
 
         return success_response(

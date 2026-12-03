@@ -77,7 +77,7 @@ def _compute_courses_completion_rates(course_ids: list[int]) -> dict[int, int]:
             total = total_lessons_by_pub.get(pub_id, 0)
             done = completed_by_att.get(att_id, 0)
             if total > 0:
-                sums[cid] += round((done / total) * 100)
+                sums[cid] += 100 if done >= total else min(99, round((done / total) * 100))
 
     return {
         cid: (round(sums[cid] / counts[cid]) if counts[cid] > 0 else 0)
@@ -176,7 +176,7 @@ def _compute_groups_overview_metrics(group_ids: list[int]) -> tuple[dict[int, in
                     total = total_lessons_by_pub.get(pub_id, 0)
                     done = completed_by_att.get(att_id, 0)
                     if total > 0:
-                        pct_sum += round((done / total) * 100)
+                        pct_sum += 100 if done >= total else min(99, round((done / total) * 100))
         avg_progress[gid] = round(pct_sum / (len(uids) * len(cids)))
 
     return trainee_counts, avg_progress
@@ -377,7 +377,9 @@ class DashboardView(APIView):
                         "assignedCoursesCount": Course.objects.filter(primary_lecturer=user).count(),
                         "totalTraineesCount": Enrollment.objects.filter(course__primary_lecturer=user, source_grants__isnull=False).distinct().count(),
                         "averageRating": "0.0",
-                        "supervisedGroupsCount": GroupAssistantAssignment.objects.filter(user=user)
+                        "supervisedGroupsCount": GroupAssistantAssignment.objects.filter(
+                            user=user, training_group__is_archived=False
+                        )
                         .values("training_group_id")
                         .distinct()
                         .count(),
