@@ -719,13 +719,16 @@ def does_user_match_course_audience(user: User, course: Course) -> bool:
         has_user_org_profile = bool(user.metro_line_id or user_depts or user_jobs)
         return not has_user_org_profile
 
-    if user_leadership and user_leadership in leadership_titles:
-        return True
-    if user.metro_line_id in line_ids:
-        return True
-    if user_depts & dept_ids:
-        return True
-    return bool(user_jobs & job_ids)
+    # AND across every configured targeting dimension (OR within multiple values of the same dimension)
+    if leadership_titles and (not user_leadership or user_leadership not in leadership_titles):
+        return False
+    if line_ids and user.metro_line_id not in line_ids:
+        return False
+    if dept_ids and not (user_depts & dept_ids):
+        return False
+    if job_ids and not (user_jobs & job_ids):
+        return False
+    return True
 
 
 def is_course_visible_to_trainee(user: User, course: Course) -> bool:
