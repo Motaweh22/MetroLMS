@@ -219,22 +219,21 @@ const TraineeDashboard: React.FC<{ data: TraineeDashboardData }> = ({ data }) =>
                       <Icon name="video" size="sm" />
                       <span>{session.groupName}</span>
                     </Badge>
-                    <span className="text-[11px] font-bold text-warning-dark bg-warning-light/40 px-2 py-0.5 rounded">
-                      جلسة افتراضية استرشادية
-                    </span>
                   </div>
                   <h4 className="text-sm font-bold text-text-heading pt-1">{session.title}</h4>
-                  <p className="text-xs text-text-muted">{session.description}</p>
+                  {session.description && <p className="text-xs text-text-muted">{session.description}</p>}
                 </div>
                 <Button
                   variant="outline"
                   size="sm"
                   className="shrink-0 text-xs font-bold"
                   onClick={() => {
-                    toast.info('هذا رابط تجريبي تمثيلي لجلسة التدريب الميدانية عبر Microsoft Teams.', {
-                      title: 'جلسة تدريب افتراضية',
-                      duration: 5000,
-                    });
+                    const url = (session.url || '').trim();
+                    if (/^https?:\/\//i.test(url)) {
+                      window.open(url, '_blank', 'noopener,noreferrer');
+                    } else {
+                      toast.error('رابط الجلسة غير صالح أو غير متاح حالياً.');
+                    }
                   }}
                 >
                   انضمام

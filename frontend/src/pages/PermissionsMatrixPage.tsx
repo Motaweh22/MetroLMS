@@ -128,7 +128,7 @@ export const PermissionsMatrixPage: React.FC = () => {
               صلاحيات الأدوار والحوكمة
             </h1>
             <Badge variant="primary" size="sm">
-              4 أدوار قياسية
+              {configs.length} أدوار قياسية
             </Badge>
           </div>
           <p className="text-xs sm:text-sm text-text-muted">

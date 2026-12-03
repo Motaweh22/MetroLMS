@@ -416,7 +416,28 @@ class AdminGroupRenewView(APIView):
             new_cycle = renew_training_group(actor=request.user, group_id=group.id, is_automatic=False)
         except GroupDomainError as exc:
             return error_response(exc.code, exc.message, exc.status_code)
-        return success_response({"cycle": GroupRenewalCycleSerializer(new_cycle).data})
+
+        # Honor optional custom deadlineDateTime from StartRenewalCycleModal
+        raw_deadline = request.data.get("deadlineDateTime")
+        if raw_deadline:
+            from django.utils.dateparse import parse_datetime
+
+            parsed_dl = parse_datetime(str(raw_deadline))
+            if parsed_dl is not None:
+                if timezone.is_naive(parsed_dl):
+                    parsed_dl = timezone.make_aware(parsed_dl, timezone.get_current_timezone())
+                group.deadline_datetime = parsed_dl
+                group.save(update_fields=["deadline_datetime"])
+
+        group.refresh_from_db()
+        cycle_data = GroupRenewalCycleSerializer(new_cycle).data
+        return success_response(
+            {
+                "cycle": cycle_data,
+                "newCycle": cycle_data,
+                "group": TrainingGroupSerializer(group).data,
+            }
+        )
 
 
 class GroupAssistantListCreateView(APIView):
@@ -511,7 +532,9 @@ class GroupQrJoinView(APIView):
 
         from apps.communications.services.communications_service import notify_users
 
-        admins = list(User.objects.filter(role_id__in=["developer", "super_admin", "admin"], status="Active"))
+        admins = list(
+            User.objects.filter(role_id__in=["developer", "super_admin", "admin", "assistant_admin"], status="Active")
+        )
         instructors = [
             a.user
             for a in GroupAssistantAssignment.objects.filter(training_group=req.training_group).select_related("user")
@@ -571,6 +594,15 @@ class GroupJoinRequestDecideView(APIView):
         except GroupDomainError as exc:
             return error_response(exc.code, exc.message, exc.status_code)
 
+        # Resolve stale action_required enrollment_request notifications for this request
+        from apps.communications.models import NotificationItem
+
+        NotificationItem.objects.filter(
+            notif_type="enrollment_request",
+            action_required=True,
+            target_url__contains=f"/admin/groups/{decided.training_group_id}/",
+        ).update(action_required=False)
+
         if decided.user_id != request.user.id:
             from apps.communications.services.communications_service import send_notification
 
@@ -594,7 +626,13 @@ class GroupJoinRequestDecideView(APIView):
                     "actorRole": request.user.role_id,
                 },
             )
-        return success_response({"joinRequest": GroupJoinRequestSerializer(decided).data})
+        decided.training_group.refresh_from_db()
+        return success_response(
+            {
+                "joinRequest": GroupJoinRequestSerializer(decided).data,
+                "group": TrainingGroupSerializer(decided.training_group).data,
+            }
+        )
 
 
 class GroupResourceCreateView(APIView):
@@ -1091,6 +1129,8 @@ class AdminGroupMembersView(APIView):
                         user=target,
                         title="تمت إضافتك إلى مجموعة تدريبية",
                         body=expected_body,
+                        notif_type="enrollment_approved",
+                        target_url=f"/my-groups/{group.id}",
                         is_read=False,
                         created_at=now,
                     )
@@ -1579,12 +1619,26 @@ class AdminGroupMaterialFileDetailView(APIView):
         for col in collections:
             for f in col:
                 if f["id"] == file_id:
-                    for k in ("title", "isVisible", "originalFileName", "mimeType", "fileSizeBytes", "mediaId"):
+                    if "mediaId" in request.data or "mediaAssetId" in request.data:
+                        raw_mid = str(request.data.get("mediaAssetId") or request.data.get("mediaId") or "").strip()
+                        if raw_mid:
+                            if not raw_mid.isdigit():
+                                return error_response("VALIDATION_ERROR", "معرف ملف الوسائط غير صالح.", status.HTTP_400_BAD_REQUEST)
+                            from apps.media.models import MediaAsset
+                            from apps.media.services.media_service import is_actor_authorized_for_media_asset
+
+                            asset = MediaAsset.objects.filter(pk=int(raw_mid)).first()
+                            if asset is None:
+                                return error_response("RESOURCE_NOT_FOUND", "ملف الوسائط غير موجود.", status.HTTP_404_NOT_FOUND)
+                            if not is_actor_authorized_for_media_asset(request.user, asset):
+                                return error_response("PERMISSION_DENIED", "ليس لديك صلاحية ربط ملف الوسائط هذا.", status.HTTP_403_FORBIDDEN)
+                            f["mediaId"] = str(asset.id)
+                            f["mediaAssetId"] = str(asset.id)
+                            f["url"] = f"/api/media/assets/{asset.id}/stream"
+                    for k in ("title", "isVisible", "originalFileName", "mimeType", "fileSizeBytes"):
                         if k in request.data:
                             f[k] = request.data[k]
-                    if f.get("mediaId") and str(f["mediaId"]).isdigit():
-                        f["url"] = f"/api/media/assets/{int(str(f['mediaId']))}/stream"
-                    elif "url" in request.data:
+                    if "mediaId" not in request.data and "mediaAssetId" not in request.data and "url" in request.data:
                         raw_url = str(request.data.get("url") or "").strip()
                         if raw_url.startswith("/api/media/"):
                             f["url"] = raw_url
@@ -1648,6 +1702,11 @@ class AdminGroupMaterialFileMoveView(APIView):
 
         target_folder_id = request.data.get("targetFolderId")
         manifest = _load_materials_manifest(group_id)
+        target_folder = None
+        if target_folder_id:
+            target_folder = next((fld for fld in manifest["folders"] if fld["id"] == target_folder_id), None)
+            if target_folder is None:
+                return error_response("RESOURCE_NOT_FOUND", "المجلد المستهدف غير موجود.", status.HTTP_404_NOT_FOUND)
         found_file = None
         manifest["rootFiles"] = [f for f in manifest["rootFiles"] if not (f["id"] == file_id and (found_file := f))]
         if found_file is None:
@@ -1663,11 +1722,8 @@ class AdminGroupMaterialFileMoveView(APIView):
             return error_response("RESOURCE_NOT_FOUND", "الملف غير موجود.", status.HTTP_404_NOT_FOUND)
 
         found_file["folderId"] = target_folder_id
-        if target_folder_id:
-            for fld in manifest["folders"]:
-                if fld["id"] == target_folder_id:
-                    fld.setdefault("files", []).append(found_file)
-                    break
+        if target_folder is not None:
+            target_folder.setdefault("files", []).append(found_file)
         else:
             manifest["rootFiles"].append(found_file)
         _save_materials_manifest(group_id, manifest)
@@ -1756,13 +1812,23 @@ class AdminGroupMonitoringView(APIView):
             return error_response("PERMISSION_DENIED", "ليس لديك صلاحية إدارة أو متابعة هذه المجموعة التدريبية.", status.HTTP_403_FORBIDDEN)
         group_data = TrainingGroupSerializer(group).data
         metrics_data = group_data.get("metrics", {})
-        cycles_qs = GroupRenewalCycle.objects.filter(training_group=group).order_by("-cycle_number")
+        cycles_qs = list(GroupRenewalCycle.objects.filter(training_group=group).order_by("-cycle_number"))
+        cycles_data = GroupRenewalCycleSerializer(cycles_qs, many=True).data
+        requested_cycle_id = str(request.query_params.get("cycleId") or "").strip()
+        selected_cycle = group_data.get("currentCycle")
+        if requested_cycle_id:
+            matched_cycle = next(
+                (c for c in cycles_data if str(c.get("id")) == requested_cycle_id or str(c.get("cycleCode")) == requested_cycle_id),
+                None,
+            )
+            if matched_cycle is not None:
+                selected_cycle = matched_cycle
         return success_response(
             {
                 **metrics_data,
                 "group": group_data,
-                "selectedCycle": group_data.get("currentCycle"),
-                "cycles": GroupRenewalCycleSerializer(cycles_qs, many=True).data,
+                "selectedCycle": selected_cycle,
+                "cycles": cycles_data,
                 "metrics": metrics_data,
             }
         )
@@ -1897,9 +1963,20 @@ class GroupQrToggleView(APIView):
             return error_response(exc.code, exc.message, exc.status_code)
         is_open = bool(request.data.get("isOpen", True))
         qr = GroupQrCode.objects.filter(training_group=group).first()
-        if qr is not None:
+        now = timezone.now()
+        if qr is None:
+            import secrets
+
+            qr = GroupQrCode.objects.create(
+                training_group=group,
+                token=secrets.token_urlsafe(16),
+                is_enabled=is_open,
+                created_at=now,
+                updated_at=now,
+            )
+        else:
             qr.is_enabled = is_open
-            qr.updated_at = timezone.now()
+            qr.updated_at = now
             qr.save(update_fields=["is_enabled", "updated_at"])
         return success_response({"success": True, "isEnrollmentOpen": is_open})
 

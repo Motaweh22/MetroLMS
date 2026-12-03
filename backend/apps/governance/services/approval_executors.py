@@ -268,6 +268,57 @@ def _exec_certificate_revoke(approval: PendingApprovalRequest, reviewer: User) -
         return False
 
 
+def _exec_comments_toggle(approval: PendingApprovalRequest, reviewer: User) -> bool:
+    from django.utils import timezone
+
+    from apps.courses.models import Course
+
+    if reviewer.role_id not in {"developer", "super_admin", "admin"}:
+        return False
+    payload = approval.payload_snapshot_json or {}
+    course_id = _parse_int(approval.target_entity_id) or _parse_int(payload.get("courseId"))
+    if course_id is None:
+        return False
+    course = Course.objects.select_for_update().filter(pk=course_id).first()
+    if course is None:
+        return False
+    raw_enabled = payload.get("commentsEnabled")
+    course.comments_enabled = bool(raw_enabled) if isinstance(raw_enabled, bool) else (not course.comments_enabled)
+    course.updated_at = timezone.now()
+    course.save(update_fields=["comments_enabled", "updated_at"])
+    return True
+
+
+def _exec_comments_delete(approval: PendingApprovalRequest, reviewer: User) -> bool:
+    from apps.courses.models import CourseComment, CourseCommentReport
+
+    if reviewer.role_id not in {"developer", "super_admin", "admin"}:
+        return False
+    payload = approval.payload_snapshot_json or {}
+    comment_id = _parse_int(approval.target_entity_id) or _parse_int(payload.get("commentId"))
+    if comment_id is None:
+        return False
+    comment = CourseComment.objects.select_for_update().filter(pk=comment_id).first()
+    if comment is None:
+        return False
+    CourseCommentReport.objects.filter(comment=comment).delete()
+    comment.delete()
+    return True
+
+
+def _exec_comments_ignore_report(approval: PendingApprovalRequest, reviewer: User) -> bool:
+    from apps.courses.models import CourseCommentReport
+
+    if reviewer.role_id not in {"developer", "super_admin", "admin"}:
+        return False
+    payload = approval.payload_snapshot_json or {}
+    comment_id = _parse_int(approval.target_entity_id) or _parse_int(payload.get("commentId"))
+    if comment_id is None:
+        return False
+    CourseCommentReport.objects.filter(comment_id=comment_id, status="Pending").update(status="Dismissed")
+    return True
+
+
 APPROVAL_EXECUTOR_REGISTRY: dict[str, ApprovalExecutor] = {
     "user.change_status": _exec_user_change_status,
     "users.change_status": _exec_user_change_status,
@@ -298,6 +349,9 @@ APPROVAL_EXECUTOR_REGISTRY: dict[str, ApprovalExecutor] = {
     "certificate.revoke": _exec_certificate_revoke,
     "certificates.revoke": _exec_certificate_revoke,
     "certificate_revoke": _exec_certificate_revoke,
+    "comments.toggle": _exec_comments_toggle,
+    "comments.delete": _exec_comments_delete,
+    "comments.ignore_report": _exec_comments_ignore_report,
 }
 
 

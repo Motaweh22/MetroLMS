@@ -427,9 +427,6 @@ export const GroupDetailPage: React.FC = () => {
                                   <Icon name="video" size="sm" />
                                   <span>لقاء تفاعلي {platformLabel}</span>
                                 </Badge>
-                                <span className="text-[11px] font-bold text-warning-dark bg-warning-light/40 px-2 py-0.5 rounded">
-                                  بيانات استرشادية للعرض التجريبي
-                                </span>
                               </div>
                               <h4 className="text-base font-bold text-text-heading">{res.title}</h4>
                               {res.description && (
@@ -440,28 +437,19 @@ export const GroupDetailPage: React.FC = () => {
                             </div>
                             <div className="pt-2 border-t border-border/40">
                               {(() => {
+                                const safeHref = sanitizeSafeUrl(res.url);
+                                const isInvalidHref = !safeHref || safeHref === '#';
                                 const handleJoinClick = (e: React.MouseEvent) => {
-                                  if (
-                                    res.url.startsWith('#') ||
-                                    res.url.includes('teams.microsoft.com') ||
-                                    res.url.includes('zoom.us') ||
-                                    res.url.includes('meet.google.com')
-                                  ) {
+                                  if (isInvalidHref) {
                                     e.preventDefault();
                                     e.stopPropagation();
-                                    toast.info(
-                                      `هذا رابط تجريبي تمثيلي لجلسة التدريب الميدانية عبر ${meta.label}.`,
-                                      {
-                                        title: 'رابط تدريب تجريبي',
-                                        duration: 5000,
-                                      }
-                                    );
+                                    toast.error('رابط اللقاء غير صالح أو غير مكتمل.');
                                   }
                                 };
 
                                 return (
                                   <a
-                                    href={sanitizeSafeUrl(res.url)}
+                                    href={safeHref}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="inline-block"
@@ -472,10 +460,9 @@ export const GroupDetailPage: React.FC = () => {
                                       size="sm"
                                       className="text-xs font-bold gap-1.5"
                                       leftIcon="video"
-                                      onClick={handleJoinClick}
                                       data-testid={`join-meeting-btn-${res.id}`}
                                     >
-                                      الانضمام للقاء التجريبي
+                                      الانضمام للقاء
                                     </Button>
                                   </a>
                                 );
@@ -533,9 +520,6 @@ export const GroupDetailPage: React.FC = () => {
                                   <Icon name="attachment" size="sm" />
                                   <span>{isPdf ? 'مستند PDF تدريبي' : 'دليل ومستند تدريبي'}</span>
                                 </Badge>
-                                <span className="text-[11px] font-bold text-warning-dark bg-warning-light/40 px-2 py-0.5 rounded">
-                                  بيانات استرشادية للعرض التجريبي
-                                </span>
                               </div>
                               <h4 className="text-base font-bold text-text-heading">{res.title}</h4>
                               {res.description && (
@@ -558,7 +542,7 @@ export const GroupDetailPage: React.FC = () => {
                                   leftIcon="download"
                                   data-testid={`download-attachment-btn-${res.id}`}
                                 >
-                                  {isPdf ? 'تحميل كتيب الطوارئ' : 'تحميل المستند'}
+                                  {isPdf ? 'تحميل ملف PDF' : 'تحميل المستند'}
                                 </Button>
                               </a>
                             </div>

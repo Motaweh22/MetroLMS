@@ -76,7 +76,7 @@ class ApprovalListView(APIView):
             title="طلب اعتماد إداري جديد بانتظار الموافقة",
             body=f"أرسل «{request.user.full_name}» طلباً ({req.action_type}) بانتظار موافقة مدير النظام.",
             notif_type="general_alert",
-            target_url="/approvals",
+            target_url="/admin/permissions",
             action_required=True,
             metadata={
                 "requestId": str(req.id),
@@ -127,6 +127,15 @@ class ApprovalDecisionView(APIView):
         except UnsupportedApprovalActionError as exc:
             return error_response("UNSUPPORTED_APPROVAL_ACTION", str(exc), status.HTTP_422_UNPROCESSABLE_ENTITY)
 
+        # Resolve stale action_required approval notifications for all reviewers
+        from apps.communications.models import NotificationItem
+
+        for n in NotificationItem.objects.filter(action_required=True, target_url__in=["/admin/permissions", "/approvals"]):
+            meta = n.metadata_json if isinstance(n.metadata_json, dict) else {}
+            if str(meta.get("requestId") or "") == str(updated.id):
+                n.action_required = False
+                n.save(update_fields=["action_required"])
+
         if str(updated.requested_by_id or "").isdigit() and int(updated.requested_by_id) != request.user.id:
             requester = User.objects.filter(pk=int(updated.requested_by_id), status="Active").first()
             if requester is not None:
@@ -141,7 +150,7 @@ class ApprovalDecisionView(APIView):
                     title=notif_title,
                     body=f"بتّ «{request.user.full_name}» في طلبك ({updated.action_type}).",
                     notif_type="general_alert",
-                    target_url="/approvals",
+                    target_url="/admin/permissions",
                     action_required=False,
                     metadata={
                         "requestId": str(updated.id),
@@ -183,6 +192,57 @@ class AuditLogListView(APIView):
         action = (request.query_params.get("action") or "").strip()
         if action:
             qs = qs.filter(action__icontains=action)
+        actor_id = (request.query_params.get("actorId") or "").strip()
+        if actor_id:
+            qs = qs.filter(actor_user_id=actor_id)
+        severity = (request.query_params.get("severity") or "").strip().lower()
+        if severity == "critical":
+            qs = qs.filter(
+                Q(action__icontains="delete")
+                | Q(action__icontains="denied")
+                | Q(action__icontains="fail")
+                | Q(action__icontains="blocked")
+                | Q(action__icontains="security")
+            )
+        elif severity == "warning":
+            qs = qs.filter(
+                Q(action__icontains="revoke") | Q(action__icontains="reject") | Q(action__icontains="suspend")
+            ).exclude(
+                Q(action__icontains="delete")
+                | Q(action__icontains="denied")
+                | Q(action__icontains="fail")
+                | Q(action__icontains="blocked")
+                | Q(action__icontains="security")
+            )
+        elif severity == "info":
+            qs = qs.exclude(
+                Q(action__icontains="delete")
+                | Q(action__icontains="denied")
+                | Q(action__icontains="fail")
+                | Q(action__icontains="blocked")
+                | Q(action__icontains="security")
+                | Q(action__icontains="revoke")
+                | Q(action__icontains="reject")
+                | Q(action__icontains="suspend")
+            )
+        outcome = (request.query_params.get("outcome") or "").strip().lower()
+        if outcome == "denied":
+            qs = qs.filter(Q(action__icontains="denied") | Q(action__icontains="blocked"))
+        elif outcome == "failure":
+            qs = qs.filter(action__icontains="fail")
+        elif outcome == "rejected":
+            qs = qs.filter(action__icontains="reject")
+        elif outcome == "pending_approval":
+            qs = qs.filter(Q(action__icontains="requested") | Q(action__icontains="pending"))
+        elif outcome == "success":
+            qs = qs.exclude(
+                Q(action__icontains="denied")
+                | Q(action__icontains="blocked")
+                | Q(action__icontains="fail")
+                | Q(action__icontains="reject")
+                | Q(action__icontains="requested")
+                | Q(action__icontains="pending")
+            )
         start_date_raw = (request.query_params.get("startDate") or "").strip()
         if start_date_raw:
             start_date = parse_date(start_date_raw)
@@ -208,8 +268,18 @@ class AuditLogListView(APIView):
 
         total_pages = max(1, (total + page_size - 1) // page_size)
         offset = (page - 1) * page_size
-        page_items = qs[offset : offset + page_size]
-        data = AuditLogEntrySerializer(page_items, many=True, context={"viewer": request.user}).data
+        page_items = list(qs[offset : offset + page_size])
+        actor_ids = [int(e.actor_user_id) for e in page_items if str(e.actor_user_id or "").isdigit()]
+        user_name_map = (
+            {str(u.id): u.full_name for u in User.objects.filter(id__in=actor_ids).only("id", "full_name")}
+            if actor_ids
+            else {}
+        )
+        data = AuditLogEntrySerializer(
+            page_items,
+            many=True,
+            context={"viewer": request.user, "user_name_map": user_name_map},
+        ).data
         return success_response(
             {
                 "logs": data,

@@ -443,42 +443,6 @@ def _serve_authenticated_media_stream(
     file_size = asset.size_bytes
     storage = LocalMediaStorage()
 
-    # Support ?format=json base64 payload for DocumentViewer (HEAD matches metadata without reading/encoding)
-    if request.query_params.get("format") == "json" and file_size <= 25 * 1024 * 1024:
-        try:
-            target = storage.resolve_safe_path(asset.storage_key)
-        except MediaStorageError as exc:
-            return error_response(exc.code, exc.message, exc.status_code)
-        if not target.is_file():
-            return error_response(
-                "ASSET_BINARY_MISSING",
-                "ملف الوسائط غير موجود على الخادم.",
-                status.HTTP_404_NOT_FOUND,
-            )
-
-        empty_json_len = len(f'{{"base64":"","mimeType":"{asset.mime_type}"}}'.encode("utf-8"))
-        b64_len = ((file_size + 2) // 3) * 4
-        if is_head:
-            resp = HttpResponse(b"", status=200, content_type="application/json")
-            resp["Content-Length"] = str(empty_json_len + b64_len)
-            return resp
-
-        import base64
-
-        if file_size == 0:
-            raw_bytes = b""
-        else:
-            try:
-                raw_bytes = b"".join(storage.open_range_stream(asset.storage_key, 0, file_size - 1))
-            except MediaStorageError as exc:
-                return error_response(exc.code, exc.message, exc.status_code)
-        payload_bytes = (
-            f'{{"base64":"{base64.b64encode(raw_bytes).decode("ascii")}","mimeType":"{asset.mime_type}"}}'
-        ).encode("utf-8")
-        resp = HttpResponse(payload_bytes, status=200, content_type="application/json")
-        resp["Content-Length"] = str(len(payload_bytes))
-        return resp
-
     is_av_media = asset.mime_type.startswith("video/") or asset.mime_type.startswith("audio/")
     st_token = (request.query_params.get("st") or "").strip()
     stream_mode = (request.query_params.get("mode") or "").strip().lower()
@@ -495,6 +459,43 @@ def _serve_authenticated_media_stream(
             "لا يُسمح بتحميل الفيديو عبر برامج أو روابط خارجية.",
             status.HTTP_403_FORBIDDEN,
         )
+
+    # Support ?format=json base64 payload for DocumentViewer (only after AV stream guard)
+    if request.query_params.get("format") == "json" and file_size <= 25 * 1024 * 1024:
+        import base64
+        import json
+
+        try:
+            target = storage.resolve_safe_path(asset.storage_key)
+        except MediaStorageError as exc:
+            return error_response(exc.code, exc.message, exc.status_code)
+        if not target.is_file():
+            return error_response(
+                "ASSET_BINARY_MISSING",
+                "ملف الوسائط غير موجود على الخادم.",
+                status.HTTP_404_NOT_FOUND,
+            )
+
+        empty_json_len = len(json.dumps({"base64": "", "mimeType": asset.mime_type}).encode("utf-8"))
+        b64_len = ((file_size + 2) // 3) * 4
+        if is_head:
+            resp = HttpResponse(b"", status=200, content_type="application/json")
+            resp["Content-Length"] = str(empty_json_len + b64_len)
+            return resp
+
+        if file_size == 0:
+            raw_bytes = b""
+        else:
+            try:
+                raw_bytes = b"".join(storage.open_range_stream(asset.storage_key, 0, file_size - 1))
+            except MediaStorageError as exc:
+                return error_response(exc.code, exc.message, exc.status_code)
+        payload_bytes = json.dumps(
+            {"base64": base64.b64encode(raw_bytes).decode("ascii"), "mimeType": asset.mime_type}
+        ).encode("utf-8")
+        resp = HttpResponse(payload_bytes, status=200, content_type="application/json")
+        resp["Content-Length"] = str(len(payload_bytes))
+        return resp
 
     try:
         target = storage.resolve_safe_path(asset.storage_key)

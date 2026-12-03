@@ -151,13 +151,7 @@ export function downloadMaterialFile(file: GroupMaterialFile): void {
     targetUrl = URL.createObjectURL(registeredBlob);
     urlToRevoke = targetUrl;
   } else if (!targetUrl || targetUrl.startsWith('/dev-media/materials/')) {
-    // If it's a mock file without dev server backing, create a synthetic text blob containing representative content
-    const fallbackBlob = new Blob(
-      [`محتوى تجريبي تمثيلي لملف تدريب مترو القاهرة: ${file.originalFileName}\nحجم الملف: ${file.fileSizeBytes} بايت`],
-      { type: file.mimeType || 'application/octet-stream' }
-    );
-    targetUrl = URL.createObjectURL(fallbackBlob);
-    urlToRevoke = targetUrl;
+    return;
   }
 
   const link = document.createElement('a');

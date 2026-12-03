@@ -4,8 +4,6 @@ import { Button } from '@/shared/ui/Button';
 import { Badge } from '@/shared/ui/Badge';
 import { Icon } from '@/shared/ui/Icon';
 import { StyledSelect } from '@/shared/ui/StyledSelect';
-import { getEligibleZipItems } from '@/core/courses/downloadPolicy';
-import { createZipBlob } from '@/core/utils/zipGenerator';
 
 export interface DownloadPoliciesEditorProps {
   course: Course;
@@ -52,7 +50,7 @@ export const DownloadPoliciesEditor: React.FC<DownloadPoliciesEditorProps> = ({
     });
   };
 
-  // Test / Prototype ZIP Generation
+  // Real Backend ZIP Archive Download
   const handleTestZipDownload = async () => {
     setZipMessage(null);
     setIsGeneratingZip(true);
@@ -63,50 +61,28 @@ export const DownloadPoliciesEditor: React.FC<DownloadPoliciesEditorProps> = ({
           text: 'تنزيل أرشيف الدورة معطل حالياً وفق الإعدادات أعلاه.',
           isError: true,
         });
-        setIsGeneratingZip(false);
         return;
       }
 
-      // Collect eligible items (simulating an instructor or completed trainee)
-      const allItemIds = course.chapters.flatMap((c) => c.items.map((i) => i.id));
-      const eligibleItems = getEligibleZipItems(
-        course,
-        true, // simulate completed
-        allItemIds,
-        true, // isEnrolled
-        'lecturer'
-      );
-
-      if (eligibleItems.length === 0) {
-        setZipMessage({
-          text: 'لا توجد أي ملفات مؤهلة للتنزيل في هذا المقرر (جميع الملفات إما معطلة أو غير متوفرة).',
-          isError: true,
-        });
-        setIsGeneratingZip(false);
-        return;
-      }
-
-      // Prepare files for the ZIP
-      const zipFiles = eligibleItems.map(({ chapterTitle, item }) => {
-        const ext = item.type === 'pdf' ? 'pdf' : item.type === 'video' ? 'mp4' : 'txt';
-        const safeChapter = chapterTitle.replace(/[\\/:*?"<>|]/g, '_');
-        const safeItem = item.title.replace(/[\\/:*?"<>|]/g, '_');
-        const fileName = `${safeChapter}/${safeItem}.${ext}`;
-
-        // Create sample placeholder content for demonstration
-        const sampleContent = `Cairo Metro LMS - Training Resource\nCourse: ${course.title}\nChapter: ${chapterTitle}\nItem: ${item.title}\nType: ${item.type}\nDownload Policy: ${item.downloadPolicy || 'default'}`;
-
-        return {
-          name: fileName,
-          data: sampleContent,
-        };
+      const res = await fetch(`/api/courses/${encodeURIComponent(course.id)}/archive-zip`, {
+        method: 'GET',
+        credentials: 'same-origin',
       });
+      if (!res.ok) {
+        let serverMsg = 'تعذر تنزيل أرشيف الدورة من الخادم. تأكد من حفظ المسودة وتوفر ملفات مصرح بتنزيلها.';
+        try {
+          const errJson = await res.json();
+          if (errJson?.error?.message) serverMsg = errJson.error.message;
+          else if (errJson?.message) serverMsg = errJson.message;
+        } catch {
+          // ignore non-JSON error body
+        }
+        setZipMessage({ text: serverMsg, isError: true });
+        return;
+      }
 
-      // Generate the ZIP blob
-      const blob = createZipBlob(zipFiles);
+      const blob = await res.blob();
       const url = URL.createObjectURL(blob);
-
-      // Trigger browser download
       const a = document.createElement('a');
       a.href = url;
       a.download = `${course.title || 'Course'}_Bundle.zip`;
@@ -116,11 +92,11 @@ export const DownloadPoliciesEditor: React.FC<DownloadPoliciesEditorProps> = ({
       URL.revokeObjectURL(url);
 
       setZipMessage({
-        text: `تم توليد وتنزيل أرشيف ZIP بنجاح بحجم ${(blob.size / 1024).toFixed(1)} KB يشمل ${eligibleItems.length} ملفات مؤهلة.`,
+        text: `تم تنزيل أرشيف ZIP الفعلي من الخادم بنجاح بحجم ${(blob.size / 1024).toFixed(1)} KB.`,
       });
     } catch {
       setZipMessage({
-        text: 'حدث خطأ أثناء محاولة تجميع حزمة ZIP للمقرر.',
+        text: 'حدث خطأ في الاتصال أثناء محاولة تنزيل حزمة ZIP من الخادم.',
         isError: true,
       });
     } finally {

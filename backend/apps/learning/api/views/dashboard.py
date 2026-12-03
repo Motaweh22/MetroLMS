@@ -217,15 +217,99 @@ class DashboardView(APIView):
                         "resumeItemId": str(prog.get("lastWatchedItemId") or "") if prog else "",
                         "resumeLessonTitle": str(prog.get("lastWatchedLessonTitle") or "") if prog else "",
                     }
-            active_groups_count = GroupMembership.objects.filter(user=user, training_group__is_archived=False).count()
+            active_memberships = list(
+                GroupMembership.objects.filter(user=user, training_group__is_archived=False)
+                .select_related("training_group")
+            )
+            active_groups_count = len(active_memberships)
+            completed_course_ids = set()
+            for enr in enrollments:
+                att = enr.attempts.order_by("-id").first()
+                prog = compute_course_progress(att) if att else None
+                if prog and prog["progressPercent"] == 100:
+                    completed_course_ids.add(enr.course_id)
+
+            # Real SQL Server attention items from group deadlines
+            attention_items: list[dict[str, object]] = []
+            active_group_ids = [m.training_group_id for m in active_memberships]
+            group_course_map: dict[int, set[int]] = {}
+            if active_group_ids:
+                from apps.groups.models import GroupCourseAssignment, GroupResource
+
+                for gca in GroupCourseAssignment.objects.filter(
+                    group_renewal_cycle__training_group_id__in=active_group_ids
+                ).values("group_renewal_cycle__training_group_id", "course_id"):
+                    group_course_map.setdefault(gca["group_renewal_cycle__training_group_id"], set()).add(
+                        gca["course_id"]
+                    )
+
+                for m in active_memberships:
+                    grp = m.training_group
+                    if not grp.deadline_datetime:
+                        continue
+                    req_courses = group_course_map.get(grp.id, set())
+                    if req_courses and req_courses.issubset(completed_course_ids):
+                        continue
+                    delta_seconds = (grp.deadline_datetime - now).total_seconds()
+                    if delta_seconds <= 0:
+                        attention_items.append(
+                            {
+                                "groupId": str(grp.id),
+                                "level": "danger",
+                                "reason": f"انتهت المهلة التدريبية للمجموعة «{grp.name}» ولا تزال لديك مقررات غير مكتملة.",
+                            }
+                        )
+                    elif delta_seconds <= 7 * 86400:
+                        days_left = max(1, int(delta_seconds // 86400))
+                        attention_items.append(
+                            {
+                                "groupId": str(grp.id),
+                                "level": "warning",
+                                "reason": f"متبقي {days_left} يوم على انتهاء مهلة المجموعة «{grp.name}».",
+                            }
+                        )
+
+                upcoming_sessions = [
+                    {
+                        "id": str(res.id),
+                        "title": res.title,
+                        "groupId": str(res.training_group_id),
+                        "groupName": res.training_group.name,
+                        "url": res.meeting_url,
+                        "provider": res.provider or "other",
+                    }
+                    for res in GroupResource.objects.filter(
+                        training_group_id__in=active_group_ids,
+                    )
+                    .select_related("training_group")
+                    .order_by("-id")[:6]
+                ]
+            else:
+                upcoming_sessions = []
+
+            from apps.organization.models import UserJobTitle, UserOrganizationalDepartment
+
+            job_link = (
+                UserJobTitle.objects.filter(user=user).select_related("job_title", "department").order_by("id").first()
+            )
+            dept_link = (
+                UserOrganizationalDepartment.objects.filter(user=user).select_related("department").order_by("id").first()
+            )
+            real_job_title = job_link.job_title.name_ar if job_link and job_link.job_title else "متدرب"
+            real_department = (
+                job_link.department.name_ar
+                if job_link and job_link.department
+                else (dept_link.department.name_ar if dept_link and dept_link.department else "")
+            )
+
             return success_response(
                 {
                     "role": "user",
                     "welcome": {
                         "name": user.full_name,
                         "dateAr": now.strftime("%Y-%m-%d"),
-                        "jobTitle": "متدرب",
-                        "department": "",
+                        "jobTitle": real_job_title,
+                        "department": real_department,
                     },
                     "continueLearning": continue_card,
                     "stats": {
@@ -236,11 +320,11 @@ class DashboardView(APIView):
                     },
                     "attention": {
                         "hasEvaluated": True,
-                        "items": [],
-                        "allClear": True,
+                        "items": attention_items,
+                        "allClear": len(attention_items) == 0,
                         "allClearMessage": "لا توجد تنبيهات تعلم متأخرة حالياً.",
                     },
-                    "upcomingSessions": [],
+                    "upcomingSessions": upcoming_sessions,
                 }
             )
 
@@ -275,15 +359,11 @@ class DashboardView(APIView):
                 .order_by("-id")[:10]
             )
             sup_group_ids = [g.id for g in sup_groups]
-            sup_member_counts = (
-                {
-                    row["training_group_id"]: row["cnt"]
-                    for row in GroupMembership.objects.filter(training_group_id__in=sup_group_ids)
-                    .values("training_group_id")
-                    .annotate(cnt=Count("id"))
-                }
-                if sup_group_ids
-                else {}
+            sup_member_counts, sup_avg_progress = _compute_groups_overview_metrics(sup_group_ids)
+            from apps.organization.models import UserOrganizationalDepartment
+
+            lec_dept = (
+                UserOrganizationalDepartment.objects.filter(user=user).select_related("department").order_by("id").first()
             )
             return success_response(
                 {
@@ -291,7 +371,7 @@ class DashboardView(APIView):
                     "welcome": {
                         "name": user.full_name,
                         "roleTitle": "محاضر معتمد",
-                        "department": "",
+                        "department": lec_dept.department.name_ar if lec_dept and lec_dept.department else "",
                     },
                     "stats": {
                         "assignedCoursesCount": Course.objects.filter(primary_lecturer=user).count(),
@@ -308,6 +388,8 @@ class DashboardView(APIView):
                             "id": str(g.id),
                             "name": g.name,
                             "traineeCount": sup_member_counts.get(g.id, 0),
+                            "completionRate": sup_avg_progress.get(g.id, 0),
+                            "deadlineText": g.deadline_datetime.strftime("%Y-%m-%d") if g.deadline_datetime else "بدون موعد",
                             "status": "Active",
                         }
                         for g in sup_groups
@@ -355,6 +437,14 @@ class DashboardView(APIView):
             }
             for g in active_group_objs
         ]
+        from datetime import timedelta
+
+        attention_cutoff = now + timedelta(days=7)
+        total_attention_flags = GroupMembership.objects.filter(
+            training_group__is_archived=False,
+            training_group__deadline_datetime__isnull=False,
+            training_group__deadline_datetime__lte=attention_cutoff,
+        ).count()
         return success_response(
             {
                 "role": role_id,
@@ -366,7 +456,7 @@ class DashboardView(APIView):
                     "totalCoursesCount": Course.objects.count(),
                     "totalEnrollmentsCount": Enrollment.objects.filter(source_grants__isnull=False).distinct().count(),
                     "activeGroupsCount": TrainingGroup.objects.filter(is_archived=False).count(),
-                    "totalAttentionFlagsCount": 0,
+                    "totalAttentionFlagsCount": total_attention_flags,
                 },
                 "topCourses": top_courses,
                 "activeGroupsOverview": active_groups,

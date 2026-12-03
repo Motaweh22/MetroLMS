@@ -48,6 +48,10 @@ class PendingApprovalRequestSerializer(serializers.ModelSerializer):
         raw = (obj.execution_status or "").lower()
         if raw in {"pending", "pendingapproval"}:
             return "pending"
+        if "fail" in raw:
+            return "execution_failed"
+        if "cancel" in raw:
+            return "cancelled"
         if "reject" in raw:
             return "rejected"
         if "approv" in raw or "execut" in raw:
@@ -124,6 +128,9 @@ class AuditLogEntrySerializer(serializers.ModelSerializer):
     def get_actorName(self, obj: AuditLogEntry) -> str:
         if self._is_masked_for_viewer(obj):
             return "النظام"
+        user_names = self.context.get("user_name_map")
+        if isinstance(user_names, dict) and obj.actor_user_id and str(obj.actor_user_id) in user_names:
+            return user_names[str(obj.actor_user_id)]
         return obj.actor_role_snapshot or str(obj.actor_user_id or "النظام")
 
     def get_actorRole(self, obj: AuditLogEntry) -> str:
@@ -137,7 +144,9 @@ class AuditLogEntrySerializer(serializers.ModelSerializer):
 
     def get_severity(self, obj: AuditLogEntry) -> str:
         act = (obj.action or "").lower()
-        if any(k in act for k in ("revoke", "delete", "reject", "denied", "fail")):
+        if any(k in act for k in ("delete", "denied", "fail", "blocked", "security")):
+            return "critical"
+        if any(k in act for k in ("revoke", "reject", "suspend")):
             return "warning"
         return "info"
 
@@ -152,7 +161,11 @@ class AuditLogEntrySerializer(serializers.ModelSerializer):
         act = (obj.action or "").lower()
         if any(k in act for k in ("denied", "blocked")):
             return "denied"
-        if "fail" in act or "error" in act:
+        if "fail" in act:
             return "failure"
+        if "reject" in act:
+            return "rejected"
+        if any(k in act for k in ("requested", "pending")):
+            return "pending_approval"
         return "success"
 

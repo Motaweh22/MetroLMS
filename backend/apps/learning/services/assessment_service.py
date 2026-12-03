@@ -263,12 +263,56 @@ def revoke_certificate(*, actor: User, certificate_id: int, reason: str = "") ->
 
 def get_lecturer_course_performance(*, course: Course) -> dict:
     """Return per-learner performance & certificate summary for a course."""
-    enrollments = (
+    enrollments = list(
         Enrollment.objects.filter(course=course)
         .select_related("user")
         .prefetch_related("source_grants", "attempts__certificates")
         .order_by("id")
     )
+    user_ids = [enr.user_id for enr in enrollments]
+    now = timezone.now()
+
+    # Bulk-resolve real department & job title for all enrolled learners
+    job_by_user: dict[int, str] = {}
+    dept_by_user: dict[int, str] = {}
+    overdue_user_ids: set[int] = set()
+    if user_ids:
+        from apps.groups.models import GroupCourseAssignment, GroupMembership
+        from apps.organization.models import UserJobTitle, UserOrganizationalDepartment
+
+        for jl in (
+            UserJobTitle.objects.filter(user_id__in=user_ids)
+            .select_related("job_title", "department")
+            .order_by("id")
+        ):
+            if jl.user_id not in job_by_user and jl.job_title:
+                job_by_user[jl.user_id] = jl.job_title.name_ar
+            if jl.user_id not in dept_by_user and jl.department:
+                dept_by_user[jl.user_id] = jl.department.name_ar
+        for dl in (
+            UserOrganizationalDepartment.objects.filter(user_id__in=user_ids)
+            .select_related("department")
+            .order_by("id")
+        ):
+            if dl.user_id not in dept_by_user and dl.department:
+                dept_by_user[dl.user_id] = dl.department.name_ar
+
+        overdue_group_ids = list(
+            GroupCourseAssignment.objects.filter(
+                course=course,
+                group_renewal_cycle__training_group__is_archived=False,
+                group_renewal_cycle__training_group__deadline_datetime__isnull=False,
+                group_renewal_cycle__training_group__deadline_datetime__lt=now,
+            ).values_list("group_renewal_cycle__training_group_id", flat=True)
+        )
+        if overdue_group_ids:
+            overdue_user_ids = set(
+                GroupMembership.objects.filter(
+                    training_group_id__in=overdue_group_ids,
+                    user_id__in=user_ids,
+                ).values_list("user_id", flat=True)
+            )
+
     learners = []
     completed_count = 0
     issued_certs = 0
@@ -288,15 +332,26 @@ def get_lecturer_course_performance(*, course: Course) -> dict:
             issued_certs += 1
 
         pct = progress["progressPercent"] if progress else 0
-        status_key = "completed" if is_completed else ("active" if pct > 0 else "not_started")
-        status_ar = "مكتمل" if is_completed else ("قيد التدريب" if pct > 0 else "لم يبدأ")
+        is_late = (not is_completed) and (enr.user_id in overdue_user_ids)
+        if is_completed:
+            status_key = "completed"
+            status_ar = "مكتمل"
+        elif is_late:
+            status_key = "late"
+            status_ar = "متأخر"
+        elif pct > 0:
+            status_key = "active"
+            status_ar = "قيد التدريب"
+        else:
+            status_key = "not_started"
+            status_ar = "لم يبدأ"
         learners.append(
             {
                 "userId": str(enr.user_id),
                 "name": enr.user.full_name,
                 "fullName": enr.user.full_name,
-                "jobTitle": "متدرب",
-                "department": "",
+                "jobTitle": job_by_user.get(enr.user_id, "متدرب"),
+                "department": dept_by_user.get(enr.user_id, ""),
                 "phone": enr.user.phone_e164,
                 "hasActiveAccess": has_access,
                 "progressPercent": pct,
@@ -310,7 +365,9 @@ def get_lecturer_course_performance(*, course: Course) -> dict:
 
     total_enrolled = len(learners)
     avg_pct = round(sum(x["progressPercent"] for x in learners) / total_enrolled) if total_enrolled else 0
+    late_count = sum(1 for x in learners if x["status"] == "late")
     not_started = sum(1 for x in learners if x["status"] == "not_started")
+    in_progress_count = sum(1 for x in learners if x["status"] == "active")
     return {
         "courseId": str(course.id),
         "courseTitle": course.title,
@@ -318,9 +375,9 @@ def get_lecturer_course_performance(*, course: Course) -> dict:
         "lecturerName": course.primary_lecturer.full_name if course.primary_lecturer else "",
         "totalEnrolled": total_enrolled,
         "activeEnrollments": active_count,
-        "activeCount": active_count,
+        "activeCount": in_progress_count,
         "completedCount": completed_count,
-        "lateCount": 0,
+        "lateCount": late_count,
         "notStartedCount": not_started,
         "averageProgressPercent": avg_pct,
         "issuedCertificates": issued_certs,

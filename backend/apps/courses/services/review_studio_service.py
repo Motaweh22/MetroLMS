@@ -291,18 +291,40 @@ def save_working_notes_for_course(
 
 
 @transaction.atomic
-def delete_working_notes_for_course(*, course: Course, reviewer: User) -> int:
-    """Delete reviewer's private WorkingNote envelope(s) for course."""
+def delete_working_notes_for_course(
+    *,
+    course: Course,
+    reviewer: User,
+    target_type: str = "",
+    target_id: str = "",
+) -> int:
+    """Delete reviewer's private WorkingNote envelope(s) for course, or a single target key when specified."""
     sub = _find_course_submission(course, prefer_pending=True)
     if sub is None:
         return 0
     reviewer_key = str(reviewer.id)
     deleted = 0
+    target_key = f"{target_type}:{target_id}" if target_type and target_id else ""
     for row in WorkingNote.objects.select_for_update().filter(submission=sub):
         env = _parse_working_note_envelope(row)
         if env is not None and str(env.get("reviewerId") or "") in {reviewer_key, ""}:
-            row.delete()
-            deleted += 1
+            if target_key and isinstance(env.get("notes"), dict):
+                notes_dict = dict(env["notes"])
+                removed_any = False
+                for k in (target_key, target_id):
+                    if k in notes_dict:
+                        notes_dict.pop(k, None)
+                        removed_any = True
+                if removed_any:
+                    import json
+
+                    env["notes"] = notes_dict
+                    row.body = json.dumps(env, ensure_ascii=False)
+                    row.save(update_fields=["body"])
+                    deleted += 1
+            else:
+                row.delete()
+                deleted += 1
     return deleted
 
 
@@ -677,6 +699,19 @@ def notify_course_review_decision(
     for rel in CourseAssistantLecturer.objects.filter(course=course).select_related("user"):
         if rel.user is not None and rel.user.status == "Active":
             lecturers.append(rel.user)
+    latest_sub = (
+        CourseReviewSubmission.objects.filter(course=course)
+        .select_related("submitted_by_user")
+        .order_by("-id")
+        .first()
+    )
+    if (
+        latest_sub is not None
+        and latest_sub.submitted_by_user is not None
+        and latest_sub.submitted_by_user.status == "Active"
+        and all(u.id != latest_sub.submitted_by_user_id for u in lecturers)
+    ):
+        lecturers.append(latest_sub.submitted_by_user)
 
     if not lecturers:
         return 0

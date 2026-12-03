@@ -171,11 +171,11 @@ export const GroupMeetingsTab: React.FC<GroupMeetingsTabProps> = ({
   const handleJoin = (meeting: GroupResource) => {
     const meetingPlatform = detectMeetingPlatform(meeting.url, meeting.type);
     const meta = MEETING_PLATFORMS[meetingPlatform];
-    if (meeting.url) {
+    if (meeting.url && /^https?:\/\//i.test(meeting.url.trim())) {
       window.open(meeting.url, '_blank', 'noopener,noreferrer');
       toast.info(`جارٍ الانتقال إلى لقاء ${meta.label}: ${meeting.title}`);
     } else {
-      toast.info(`جارٍ الانضمام إلى: ${meeting.title}`);
+      toast.error('رابط اللقاء غير صالح أو غير متوفر حالياً.');
     }
   };
 
@@ -320,7 +320,7 @@ export const GroupMeetingsTab: React.FC<GroupMeetingsTabProps> = ({
                     className="text-xs font-bold gap-1.5"
                     data-testid={`join-meeting-btn-${meeting.id}`}
                   >
-                    الانضمام للقاء التجريبي
+                    الانضمام للقاء
                   </Button>
                 </div>
               </Card>

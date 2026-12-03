@@ -1222,7 +1222,12 @@ class AdminCourseWorkingNotesView(APIView):
         course, err = self._authorize_and_get_course(request, course_id)
         if err is not None or course is None:
             return err
-        deleted = delete_working_notes_for_course(course=course, reviewer=request.user)
+        deleted = delete_working_notes_for_course(
+            course=course,
+            reviewer=request.user,
+            target_type=target_type,
+            target_id=target_id,
+        )
         return success_response({"deleted": True, "deletedCount": deleted})
 
 
@@ -1305,7 +1310,7 @@ class LecturerCourseQrSettingsView(APIView):
                     "qrSettings": {
                         "courseId": str(course.id),
                         "isEnabled": False,
-                        "qrMode": "direct_enroll",
+                        "qrMode": "auto_enroll",
                         "token": None,
                         "expiresAt": None,
                         "updatedAt": None,
@@ -1413,7 +1418,7 @@ class CourseQrJoinView(APIView):
             return error_response("COURSE_NOT_PUBLISHED", "المقرر غير منشور حالياً.", status.HTTP_403_FORBIDDEN)
 
         enrolled = False
-        if qr.qr_mode == "auto_enroll":
+        if qr.qr_mode in {"auto_enroll", "direct_enroll"}:
             from apps.learning.services.learning_service import enroll_user_in_course
 
             enroll_user_in_course(

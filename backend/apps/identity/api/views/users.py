@@ -1048,7 +1048,7 @@ class AdminUserTranscriptView(APIView):
                         "id": str(att.id),
                         "courseId": str(e.course_id),
                         "userId": str(target.id),
-                        "attemptNumber": att.id,
+                        "attemptNumber": len(att_list) + 1,
                         "status": "completed" if pct >= 100 else ("in_progress" if pct > 0 else "not_started"),
                         "progressPercent": pct,
                         "startedAt": e.enrolled_at.isoformat() if e.enrolled_at else None,
@@ -1132,14 +1132,24 @@ class AdminUserTranscriptView(APIView):
             "lastLogin": target.last_login.isoformat() if target.last_login else None,
         }
 
+        from django.db.models import Sum
+        from apps.learning.models import LessonProgress
+
+        agg = LessonProgress.objects.filter(course_attempt__enrollment__user=target).aggregate(
+            elig=Sum("eligible_viewing_seconds"),
+            furthest=Sum("furthest_watched_seconds"),
+        )
+        total_secs = max(int(agg.get("elig") or 0), int(agg.get("furthest") or 0))
+        total_learning_hours = round(total_secs / 3600.0, 1)
+
         return success_response(
             {
                 "userId": str(target.id),
                 "userName": target.full_name,
-                "totalLearningHours": None,
+                "totalLearningHours": total_learning_hours,
                 "user": user_payload,
                 "metrics": {
-                    "totalLearningHours": None,
+                    "totalLearningHours": total_learning_hours,
                     "averageCompletionRate": avg_rate,
                     "enrolledCoursesCount": enrolled_count,
                     "completedCoursesCount": completed_courses,

@@ -1,6 +1,7 @@
 """Serializers for apps.groups."""
 from __future__ import annotations
 
+from django.utils import timezone
 from rest_framework import serializers
 
 from apps.groups.models import (
@@ -194,7 +195,8 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
         return self.get_traineeCount(obj)
 
     def get_attentionTraineesCount(self, obj: TrainingGroup) -> int:
-        return 0
+        metrics = self.get_metrics(obj)
+        return int(metrics.get("cohortSummary", {}).get("totalAttentionCount", 0))
 
     def get_totalCoursesCount(self, obj: TrainingGroup) -> int:
         return self.get_courseCount(obj)
@@ -510,6 +512,23 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
             if is_all_core_done:
                 trainees_completed_all_core += 1
 
+            worst_attention = {"needsAttention": False, "level": "none", "reasonAr": ""}
+            if not is_all_core_done and obj.deadline_datetime and not obj.is_archived:
+                delta_sec = (obj.deadline_datetime - timezone.now()).total_seconds()
+                if delta_sec <= 0:
+                    worst_attention = {
+                        "needsAttention": True,
+                        "level": "danger",
+                        "reasonAr": "انتهت المهلة الزمنية للمجموعة ولم يكتمل التدريب",
+                    }
+                elif delta_sec <= 7 * 86400:
+                    days_rem = max(1, int(delta_sec // 86400))
+                    worst_attention = {
+                        "needsAttention": True,
+                        "level": "warning",
+                        "reasonAr": f"متبقي {days_rem} يوم على انتهاء المهلة",
+                    }
+
             trainee_metrics.append(
                 {
                     "userId": str(m.user_id),
@@ -527,9 +546,13 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
                     "completedLessonsTotal": completed_lessons_total,
                     "totalRequiredLessons": required_lessons_total,
                     "courseProgressMap": progress_map,
-                    "worstAttention": {"needsAttention": False, "level": "none", "reasonAr": ""},
+                    "worstAttention": worst_attention,
                 }
             )
+
+        warning_alerts_count = sum(1 for tm in trainee_metrics if tm["worstAttention"]["level"] == "warning")
+        danger_alerts_count = sum(1 for tm in trainee_metrics if tm["worstAttention"]["level"] == "danger")
+        total_attention_count = warning_alerts_count + danger_alerts_count
 
         avg_group_pct = round(program_percent_sum / len(memberships)) if memberships else 0
         completion_rate = (
@@ -539,9 +562,10 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
         )
         core_count = len(core_course_ids)
         rem_count = len(courses) - core_count
+        is_deadline_passed = bool(obj.deadline_datetime and obj.deadline_datetime <= timezone.now())
         obj._ser_metrics = {
-            "status": "expired" if obj.is_archived else "active",
-            "statusLabelAr": "منتهية الصلاحية" if obj.is_archived else "نشطة — قيد التدريب",
+            "status": "expired" if (obj.is_archived or is_deadline_passed) else "active",
+            "statusLabelAr": "منتهية الصلاحية" if (obj.is_archived or is_deadline_passed) else "نشطة — قيد التدريب",
             "timeRemainingText": self.get_timeRemainingText(obj),
             "totalTrainees": len(memberships),
             "activeCourses": len(courses),
@@ -555,9 +579,9 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
                 "traineesCompletedAllCore": trainees_completed_all_core,
                 "completedAttempts": total_completed_attempts,
                 "averageProgressPercent": avg_group_pct,
-                "warningAlertsCount": 0,
-                "dangerAlertsCount": 0,
-                "totalAttentionCount": 0,
+                "warningAlertsCount": warning_alerts_count,
+                "dangerAlertsCount": danger_alerts_count,
+                "totalAttentionCount": total_attention_count,
             },
             "traineeMetricsList": trainee_metrics,
             "assignedCoursesMetrics": [
@@ -575,10 +599,10 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
                         else 0
                     ),
                     "completedCount": course_stats.get(int(c["courseId"]), {}).get("completed", 0),
-                    "timeRemainingText": "منتهية الصلاحية" if obj.is_archived else "متاحة",
+                    "timeRemainingText": "منتهية الصلاحية" if (obj.is_archived or is_deadline_passed) else "متاحة",
                     "effective": {
                         "hasDeadlineOverride": False,
-                        "isExpired": bool(obj.is_archived),
+                        "isExpired": bool(obj.is_archived or is_deadline_passed),
                         "effectivePostDeadlinePolicy": "keep_no_cert",
                         "postDeadlinePolicy": "keep_no_cert",
                         "deadlineDateTime": obj.deadline_datetime.isoformat() if obj.deadline_datetime else None,
