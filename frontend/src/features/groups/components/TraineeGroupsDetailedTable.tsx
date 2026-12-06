@@ -10,10 +10,12 @@ import { StyledSelect } from '@/shared/ui/StyledSelect';
 
 export interface TraineeGroupsDetailedTableProps {
   groups: TraineeGroupItemDTO[];
+  hideFilters?: boolean;
 }
 
 export const TraineeGroupsDetailedTable: React.FC<TraineeGroupsDetailedTableProps> = ({
   groups,
+  hideFilters = false,
 }) => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'regular' | 'reminder'>('all');
@@ -36,8 +38,9 @@ export const TraineeGroupsDetailedTable: React.FC<TraineeGroupsDetailedTableProp
     }));
   }, [groups]);
 
-  // Filtered groups calculation (applies only to the detailed table)
+  // Filtered groups calculation (applies only when internal filters are shown)
   const filteredGroups = useMemo(() => {
+    if (hideFilters) return groups;
     return groups.filter((g) => {
       // 1. Search by name or code
       if (searchQuery.trim()) {
@@ -73,7 +76,7 @@ export const TraineeGroupsDetailedTable: React.FC<TraineeGroupsDetailedTableProp
 
       return true;
     });
-  }, [groups, searchQuery, typeFilter, statusFilter, courseFilter]);
+  }, [groups, hideFilters, searchQuery, typeFilter, statusFilter, courseFilter]);
 
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
@@ -95,11 +98,12 @@ export const TraineeGroupsDetailedTable: React.FC<TraineeGroupsDetailedTableProp
       role="region"
       aria-label="قائمة المجموعات والبرامج التدريبية التفصيلية"
     >
-      {/* Search and Filters Bar */}
-      <Card
-        variant="default"
-        className="p-4 bg-surface border border-border space-y-3.5"
-      >
+      {/* Search and Filters Bar (hidden when parent page provides a unified toolbar) */}
+      {!hideFilters && (
+        <Card
+          variant="default"
+          className="p-4 bg-surface border border-border space-y-3.5"
+        >
         <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
           {/* Search Input */}
           <div className="relative flex-1">
@@ -203,14 +207,15 @@ export const TraineeGroupsDetailedTable: React.FC<TraineeGroupsDetailedTableProp
           </div>
         </div>
 
-        {/* Counter of matching results */}
-        <div className="text-xs text-text-muted pt-2 border-t border-border/60 flex items-center justify-between">
-          <span>
-            عرض <strong className="text-text-heading font-bold">{filteredGroups.length}</strong> من أصل{' '}
-            <strong className="text-text-heading font-bold">{groups.length}</strong> مجموعة تدريبية
-          </span>
-        </div>
-      </Card>
+          {/* Counter of matching results */}
+          <div className="text-xs text-text-muted pt-2 border-t border-border/60 flex items-center justify-between">
+            <span>
+              عرض <strong className="text-text-heading font-bold">{filteredGroups.length}</strong> من أصل{' '}
+              <strong className="text-text-heading font-bold">{groups.length}</strong> مجموعة تدريبية
+            </span>
+          </div>
+        </Card>
+      )}
 
       {/* Empty Filter State */}
       {filteredGroups.length === 0 && (

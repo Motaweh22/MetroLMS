@@ -12,6 +12,7 @@ import { Card } from '@/shared/ui/Card';
 import { Button } from '@/shared/ui/Button';
 import { Icon } from '@/shared/ui/Icon';
 import { Alert } from '@/shared/ui/Alert';
+import { StyledSelect } from '@/shared/ui/StyledSelect';
 
 export const TraineeGroupsPage: React.FC = () => {
   const { previewRole, scopedAssignmentPreview } = useRolePreview();
@@ -19,7 +20,9 @@ export const TraineeGroupsPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filterTab, setFilterTab] = useState<'all' | 'active' | 'reminder' | 'scheduled' | 'expired'>('all');
+  const [courseFilter, setCourseFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [viewMode, setViewMode] = useState<'detailed' | 'cards'>('detailed');
 
   // Scoped Assistant Lecturer: limit visible groups strictly to the assigned group
   const visibleGroups = useMemo(() => {
@@ -41,6 +44,21 @@ export const TraineeGroupsPage: React.FC = () => {
     };
   }, [visibleGroups]);
 
+  const availableCourses = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const g of visibleGroups) {
+      for (const c of g.courses || []) {
+        if (!map.has(c.courseId)) {
+          map.set(c.courseId, c.courseTitle || c.courseId);
+        }
+      }
+    }
+    return Array.from(map.entries()).map(([courseId, title]) => ({
+      courseId,
+      title,
+    }));
+  }, [visibleGroups]);
+
   const filteredGroups = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return visibleGroups.filter((g) => {
@@ -48,14 +66,19 @@ export const TraineeGroupsPage: React.FC = () => {
       if (filterTab === 'reminder' && g.groupType !== 'reminder') return false;
       if (filterTab === 'scheduled' && g.operationalStatus !== 'scheduled') return false;
       if (filterTab === 'expired' && g.operationalStatus !== 'expired') return false;
+      if (courseFilter !== 'all') {
+        const hasCourse = (g.courses || []).some((c) => c.courseId === courseFilter);
+        if (!hasCourse) return false;
+      }
       if (q) {
         const matchName = (g.name || '').toLowerCase().includes(q);
         const matchDesc = (g.description || '').toLowerCase().includes(q);
-        if (!matchName && !matchDesc) return false;
+        const matchCode = (g.enrollmentCode || g.id || '').toLowerCase().includes(q);
+        if (!matchName && !matchDesc && !matchCode) return false;
       }
       return true;
     });
-  }, [visibleGroups, filterTab, searchQuery]);
+  }, [visibleGroups, filterTab, courseFilter, searchQuery]);
 
   const loadGroups = useCallback(async () => {
     try {
@@ -106,9 +129,16 @@ export const TraineeGroupsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Unified Filter & Search Toolbar (always visible like MyCoursesPage) */}
+      {/* Summary KPI Cards at Top */}
+      {!isLoading && !error && visibleGroups.length > 0 && (
+        <section aria-label="إحصائيات المجموعات" data-testid="section-summary-cards">
+          <TraineeGroupsSummaryCards groups={visibleGroups} />
+        </section>
+      )}
+
+      {/* Unified Filter, Search & View-Toggle Toolbar */}
       <div
-        className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-surface p-3 rounded-xl border border-border shadow-xs"
+        className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 bg-surface p-3 rounded-xl border border-border shadow-xs"
         data-testid="trainee-groups-toolbar"
       >
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -137,30 +167,87 @@ export const TraineeGroupsPage: React.FC = () => {
           ))}
         </div>
 
-        <div className="relative w-full md:w-72">
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="بحث في المجموعات التدريبية..."
-            className="w-full text-xs pr-9 pl-8 py-2 bg-bg border border-border rounded-lg text-text placeholder:text-text-muted/70 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
-            data-testid="trainee-groups-search-input"
-          />
-          <Icon
-            name="search"
-            size="sm"
-            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none"
-          />
-          {searchQuery && (
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          {availableCourses.length > 1 && (
+            <StyledSelect
+              id="trainee-groups-course-filter"
+              dataTestId="trainee-groups-course-filter"
+              size="sm"
+              className="w-full sm:w-44"
+              value={courseFilter}
+              onChange={(val) => setCourseFilter(val)}
+              options={[
+                { value: 'all', label: 'جميع المقررات' },
+                ...availableCourses.map((c) => ({
+                  value: c.courseId,
+                  label: c.title,
+                })),
+              ]}
+            />
+          )}
+
+          <div className="relative w-full sm:w-64">
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="بحث بالاسم أو كود المجموعة..."
+              className="w-full text-xs pr-9 pl-8 py-2 bg-bg border border-border rounded-lg text-text placeholder:text-text-muted/70 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+              data-testid="trainee-groups-search-input"
+            />
+            <Icon
+              name="search"
+              size="sm"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text cursor-pointer"
+                aria-label="مسح البحث"
+              >
+                <Icon name="close" size="sm" />
+              </button>
+            )}
+          </div>
+
+          {/* Quick View Mode Toggle: Detailed List vs Cards Carousel */}
+          <div
+            className="inline-flex items-center p-1 bg-bg border border-border rounded-lg shrink-0 self-start sm:self-auto"
+            role="group"
+            aria-label="تبديل طريقة عرض المجموعات"
+            data-testid="trainee-groups-view-toggle"
+          >
             <button
               type="button"
-              onClick={() => setSearchQuery('')}
-              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text cursor-pointer"
-              aria-label="مسح البحث"
+              onClick={() => setViewMode('detailed')}
+              aria-pressed={viewMode === 'detailed'}
+              data-testid="view-toggle-detailed"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer ${
+                viewMode === 'detailed'
+                  ? 'bg-primary text-white shadow-xs'
+                  : 'text-text-muted hover:text-text'
+              }`}
             >
-              <Icon name="close" size="sm" />
+              <Icon name="list" size="sm" />
+              <span>تفصيلي</span>
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => setViewMode('cards')}
+              aria-pressed={viewMode === 'cards'}
+              data-testid="view-toggle-cards"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer ${
+                viewMode === 'cards'
+                  ? 'bg-primary text-white shadow-xs'
+                  : 'text-text-muted hover:text-text'
+              }`}
+            >
+              <Icon name="grid" size="sm" />
+              <span>بطاقات</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -179,17 +266,6 @@ export const TraineeGroupsPage: React.FC = () => {
       {/* Loading Skeleton */}
       {isLoading && (
         <div className="space-y-6" aria-busy="true" data-testid="trainee-groups-loading">
-          {/* Carousel Skeleton */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {[1, 2].map((n) => (
-              <Card key={n} variant="elevated" className="animate-pulse p-5 space-y-3">
-                <div className="h-5 bg-neutral-light rounded w-1/3" />
-                <div className="h-6 bg-neutral-light rounded w-3/4" />
-                <div className="h-10 bg-neutral-light rounded w-full" />
-              </Card>
-            ))}
-          </div>
-
           {/* Summary Cards Skeleton */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             {[1, 2, 3].map((n) => (
@@ -203,7 +279,7 @@ export const TraineeGroupsPage: React.FC = () => {
             ))}
           </div>
 
-          {/* Table Skeleton */}
+          {/* Groups List Skeleton */}
           <div className="space-y-3">
             {[1, 2, 3].map((n) => (
               <Card key={n} className="animate-pulse p-5 space-y-3">
@@ -257,6 +333,7 @@ export const TraineeGroupsPage: React.FC = () => {
             size="sm"
             onClick={() => {
               setFilterTab('all');
+              setCourseFilter('all');
               setSearchQuery('');
             }}
             className="mt-2 text-primary font-bold"
@@ -266,34 +343,29 @@ export const TraineeGroupsPage: React.FC = () => {
         </Card>
       )}
 
-      {/* Primary Content: 3 Sections in Canonical Order */}
+      {/* Primary Content: Unified Single View (Detailed List or Cards Carousel) */}
       {!isLoading && !error && filteredGroups.length > 0 && (
-        <div className="space-y-8" data-testid="trainee-groups-content">
-          {/* Section 1: Persistent Groups Carousel */}
-          <section aria-label="شريط المجموعات التدريبية" data-testid="section-carousel">
-            <TraineeGroupsCarousel groups={filteredGroups} />
-          </section>
-
-          {/* Section 2: Three Summary Cards */}
-          <section aria-label="إحصائيات المجموعات" data-testid="section-summary-cards">
-            <TraineeGroupsSummaryCards groups={visibleGroups} />
-          </section>
-
-          {/* Section 3: Detailed Groups Table with Self-Contained Filters */}
-          <section aria-label="جدول المجموعات والبرامج التفصيلي" data-testid="section-detailed-table" className="space-y-4">
-            <div className="flex items-center justify-between gap-4 pb-2 border-b border-border">
-              <div>
-                <h2 className="text-lg font-bold text-text-heading flex items-center gap-2">
-                  <Icon name="list" size="sm" className="text-primary" />
-                  <span>دليل المجموعات والبرامج التدريبية المخصصة</span>
-                </h2>
-                <p className="text-xs text-text-muted mt-0.5">
-                  استعرض تفاصيل المقررات والجداول والمهل الزمنية لكل مجموعة تدريبية وبرنامج تذكيري.
-                </p>
+        <div className="space-y-4" data-testid="trainee-groups-content">
+          {viewMode === 'cards' ? (
+            <section aria-label="شريط المجموعات التدريبية" data-testid="section-carousel">
+              <TraineeGroupsCarousel groups={filteredGroups} />
+            </section>
+          ) : (
+            <section aria-label="جدول المجموعات والبرامج التفصيلي" data-testid="section-detailed-table" className="space-y-4">
+              <div className="flex items-center justify-between gap-4 pb-2 border-b border-border">
+                <div>
+                  <h2 className="text-lg font-bold text-text-heading flex items-center gap-2">
+                    <Icon name="list" size="sm" className="text-primary" />
+                    <span>دليل المجموعات والبرامج التدريبية المخصصة</span>
+                  </h2>
+                  <p className="text-xs text-text-muted mt-0.5">
+                    عرض {filteredGroups.length} من أصل {visibleGroups.length} مجموعة تدريبية
+                  </p>
+                </div>
               </div>
-            </div>
-            <TraineeGroupsDetailedTable groups={filteredGroups} />
-          </section>
+              <TraineeGroupsDetailedTable groups={filteredGroups} hideFilters />
+            </section>
+          )}
         </div>
       )}
     </div>
