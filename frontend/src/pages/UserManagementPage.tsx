@@ -38,6 +38,7 @@ export const UserManagementPage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedRole, setSelectedRole] = useState<UserRole | 'all'>('all');
   const [selectedStatus, setSelectedStatus] = useState<UserStatus | 'all'>('all');
+  const [selectedSector, setSelectedSector] = useState<string | 'all'>('all');
   const [selectedDepartment, setSelectedDepartment] = useState<string | 'all'>(
     () => searchParams.get('department') || 'all'
   );
@@ -68,7 +69,16 @@ export const UserManagementPage: React.FC = () => {
     fetchUsers();
   }, [fetchUsers]);
 
-  // Extract distinct departments for filter dropdown
+  // Extract distinct sectors and departments for filter dropdowns
+  const availableSectors = useMemo(() => {
+    const secs = new Set<string>();
+    for (const u of users) {
+      const s = (u.sector || u.sectorNameAr || '').trim();
+      if (s) secs.add(s);
+    }
+    return Array.from(secs).sort((a, b) => a.localeCompare(b, 'ar'));
+  }, [users]);
+
   const availableDepartments = useMemo(() => {
     const depts = new Set<string>();
     for (const u of users) {
@@ -91,6 +101,17 @@ export const UserManagementPage: React.FC = () => {
     // Status filter
     if (selectedStatus !== 'all') {
       result = result.filter((u) => u.status === selectedStatus);
+    }
+
+    // Sector filter
+    if (selectedSector === '__external__') {
+      result = result.filter((u) => u.registrationType === 'external_training');
+    } else if (selectedSector === '__unassigned__') {
+      result = result.filter(
+        (u) => u.registrationType !== 'external_training' && !(u.sector || u.sectorNameAr || '').trim()
+      );
+    } else if (selectedSector !== 'all') {
+      result = result.filter((u) => (u.sector || u.sectorNameAr || '') === selectedSector);
     }
 
     // Department filter
@@ -116,6 +137,7 @@ export const UserManagementPage: React.FC = () => {
           (u.phone || '').includes(q) ||
           (u.jobTitle || '').toLowerCase().includes(q) ||
           (u.department || '').toLowerCase().includes(q) ||
+          (u.sector || u.sectorNameAr || '').toLowerCase().includes(q) ||
           (u.legacyAliases && u.legacyAliases.some((a) => (a || '').toLowerCase().includes(q)));
 
         const matchesCanonical = u.id.toLowerCase() === canonicalQueryId;
@@ -125,18 +147,20 @@ export const UserManagementPage: React.FC = () => {
     }
 
     return result;
-  }, [users, selectedRole, selectedStatus, selectedDepartment, searchQuery]);
+  }, [users, selectedRole, selectedStatus, selectedSector, selectedDepartment, searchQuery]);
 
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
     selectedRole !== 'all' ||
     selectedStatus !== 'all' ||
+    selectedSector !== 'all' ||
     selectedDepartment !== 'all';
 
   const handleResetFilters = () => {
     setSearchQuery('');
     setSelectedRole('all');
     setSelectedStatus('all');
+    setSelectedSector('all');
     setSelectedDepartment('all');
   };
 
@@ -278,6 +302,9 @@ export const UserManagementPage: React.FC = () => {
         selectedDepartment={selectedDepartment}
         onDepartmentChange={setSelectedDepartment}
         availableDepartments={availableDepartments}
+        selectedSector={selectedSector}
+        onSectorChange={setSelectedSector}
+        availableSectors={availableSectors}
         onReset={handleResetFilters}
         hasActiveFilters={hasActiveFilters}
       />

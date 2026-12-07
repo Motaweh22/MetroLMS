@@ -14,11 +14,12 @@ import {
   type CatalogDependenciesResponse,
 } from '@/features/organization/components/CatalogResolveDeleteModal';
 
-type CatalogTabKey = 'departments' | 'job-titles' | 'leadership-titles' | 'metro-lines';
+type CatalogTabKey = 'sectors' | 'departments' | 'job-titles' | 'leadership-titles' | 'metro-lines';
 
 interface UsageSummary {
   usersCount: number;
   jobTitlesCount: number;
+  departmentsCount?: number;
   coursesCount: number;
   totalBlockers: number;
 }
@@ -27,6 +28,12 @@ interface CatalogRecord {
   id: number;
   nameAr: string;
   nameEn?: string | null;
+  sectorId?: number | null;
+  sectorNameAr?: string | null;
+  sectorIsOfficial?: boolean | null;
+  isOfficialSector?: boolean;
+  isActive?: boolean;
+  sortOrder?: number;
   departmentId?: number | null;
   departmentNameAr?: string | null;
   usageSummary?: UsageSummary;
@@ -36,7 +43,7 @@ interface TabConfig {
   key: CatalogTabKey;
   label: string;
   singularLabel: string;
-  responseKey: 'departments' | 'jobTitles' | 'leadershipTitles' | 'metroLines';
+  responseKey: 'sectors' | 'departments' | 'jobTitles' | 'leadershipTitles' | 'metroLines';
   endpoint: string;
   placeholderAr: string;
   placeholderEn: string;
@@ -44,13 +51,22 @@ interface TabConfig {
 
 const TABS: TabConfig[] = [
   {
+    key: 'sectors',
+    label: 'القطاعات والمجموعات',
+    singularLabel: 'قطاع / مجموعة',
+    responseKey: 'sectors',
+    endpoint: '/api/admin/organization/sectors',
+    placeholderAr: 'مثال: قطاع التشغيل',
+    placeholderEn: 'e.g. Operations Sector',
+  },
+  {
     key: 'departments',
-    label: 'القطاعات والإدارات',
-    singularLabel: 'قطاع / إدارة',
+    label: 'الإدارات',
+    singularLabel: 'إدارة',
     responseKey: 'departments',
     endpoint: '/api/admin/organization/departments',
-    placeholderAr: 'مثال: قطاع التشغيل والصيانة',
-    placeholderEn: 'e.g. Operations & Maintenance',
+    placeholderAr: 'مثال: إدارة التشغيل والصيانة',
+    placeholderEn: 'e.g. Operations & Maintenance Dept',
   },
   {
     key: 'job-titles',
@@ -92,9 +108,12 @@ export const OrganizationCatalogPage: React.FC = () => {
   const [newNameAr, setNewNameAr] = useState('');
   const [newNameEn, setNewNameEn] = useState('');
   const [newDepartmentId, setNewDepartmentId] = useState<string>('');
+  const [newSectorId, setNewSectorId] = useState<string>('');
+  const [newIsOfficialSector, setNewIsOfficialSector] = useState<boolean>(true);
   const [isAdding, setIsAdding] = useState(false);
 
-  // Departments list for linking Job Titles
+  // Sectors & Departments lists for linking
+  const [sectorsList, setSectorsList] = useState<CatalogRecord[]>([]);
   const [departmentsList, setDepartmentsList] = useState<CatalogRecord[]>([]);
 
   // Inline edit & filters state
@@ -102,11 +121,15 @@ export const OrganizationCatalogPage: React.FC = () => {
   const [editNameAr, setEditNameAr] = useState('');
   const [editNameEn, setEditNameEn] = useState('');
   const [editDepartmentId, setEditDepartmentId] = useState<string>('');
+  const [editSectorId, setEditSectorId] = useState<string>('');
+  const [editIsOfficialSector, setEditIsOfficialSector] = useState<boolean>(true);
   const [savingId, setSavingId] = useState<number | null>(null);
+  const [togglingId, setTogglingId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [checkingDepsId, setCheckingDepsId] = useState<number | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [sectorFilter, setSectorFilter] = useState<string>('all');
   const [deptFilter, setDeptFilter] = useState<string>('all');
   const [usageFilter, setUsageFilter] = useState<'all' | 'used' | 'unused'>('all');
   const [allJobTitles, setAllJobTitles] = useState<CatalogRecord[]>([]);
@@ -118,8 +141,11 @@ export const OrganizationCatalogPage: React.FC = () => {
     setError(null);
     setEditingId(null);
     try {
-      const [data, deptsData, jobsData] = await Promise.all([
+      const [data, sectorsData, deptsData, jobsData] = await Promise.all([
         apiClient<Record<string, CatalogRecord[]>>(currentTab.endpoint),
+        currentTab.key === 'departments'
+          ? apiClient<{ sectors?: CatalogRecord[] }>('/api/admin/organization/sectors')
+          : Promise.resolve(null),
         currentTab.key === 'job-titles' || currentTab.key === 'departments'
           ? currentTab.key === 'departments'
             ? Promise.resolve(null)
@@ -131,6 +157,14 @@ export const OrganizationCatalogPage: React.FC = () => {
       ]);
       const nextItems = data[currentTab.responseKey] || [];
       setItems(nextItems);
+      if (sectorsData?.sectors) {
+        setSectorsList(sectorsData.sectors);
+        if (!newSectorId && sectorsData.sectors.length > 0) {
+          setNewSectorId(String(sectorsData.sectors[0].id));
+        }
+      } else if (currentTab.key === 'sectors') {
+        setSectorsList(nextItems);
+      }
       if (deptsData?.departments) {
         setDepartmentsList(deptsData.departments);
       } else if (currentTab.key === 'departments') {
@@ -146,10 +180,11 @@ export const OrganizationCatalogPage: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [currentTab]);
+  }, [currentTab, newSectorId]);
 
   useEffect(() => {
     setSearchQuery('');
+    setSectorFilter('all');
     setDeptFilter('all');
     setUsageFilter('all');
     fetchItems();
@@ -162,8 +197,14 @@ export const OrganizationCatalogPage: React.FC = () => {
         const matchesName =
           item.nameAr.toLowerCase().includes(q) ||
           (item.nameEn || '').toLowerCase().includes(q) ||
-          (item.departmentNameAr || '').toLowerCase().includes(q);
+          (item.departmentNameAr || '').toLowerCase().includes(q) ||
+          (item.sectorNameAr || '').toLowerCase().includes(q);
         if (!matchesName) return false;
+      }
+      if (currentTab.key === 'departments' && sectorFilter !== 'all') {
+        if (String(item.sectorId ?? '') !== sectorFilter) {
+          return false;
+        }
       }
       if (currentTab.key === 'job-titles' && deptFilter !== 'all') {
         if (deptFilter === 'global') {
@@ -178,10 +219,11 @@ export const OrganizationCatalogPage: React.FC = () => {
       }
       return true;
     });
-  }, [items, searchQuery, currentTab.key, deptFilter, usageFilter]);
+  }, [items, searchQuery, currentTab.key, sectorFilter, deptFilter, usageFilter]);
 
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
+    (currentTab.key === 'departments' && sectorFilter !== 'all') ||
     (currentTab.key === 'job-titles' && deptFilter !== 'all') ||
     usageFilter !== 'all';
 
@@ -192,6 +234,10 @@ export const OrganizationCatalogPage: React.FC = () => {
       toast.warning(`يرجى إدخال الاسم العربي لـ ${currentTab.singularLabel}.`);
       return;
     }
+    if (currentTab.key === 'departments' && !newSectorId) {
+      toast.warning('يرجى اختيار القطاع أو المجموعة التنظيمية التابعة للإدارة.');
+      return;
+    }
     setIsAdding(true);
     try {
       await apiClient(currentTab.endpoint, {
@@ -199,6 +245,12 @@ export const OrganizationCatalogPage: React.FC = () => {
         body: JSON.stringify({
           nameAr: trimmedAr,
           nameEn: newNameEn.trim() || null,
+          ...(currentTab.key === 'sectors'
+            ? { isOfficialSector: newIsOfficialSector }
+            : {}),
+          ...(currentTab.key === 'departments'
+            ? { sectorId: Number(newSectorId) }
+            : {}),
           ...(currentTab.key === 'job-titles'
             ? { departmentId: newDepartmentId ? Number(newDepartmentId) : null }
             : {}),
@@ -220,12 +272,18 @@ export const OrganizationCatalogPage: React.FC = () => {
     setEditNameAr(item.nameAr);
     setEditNameEn(item.nameEn || '');
     setEditDepartmentId(item.departmentId ? String(item.departmentId) : '');
+    setEditSectorId(item.sectorId ? String(item.sectorId) : '');
+    setEditIsOfficialSector(item.isOfficialSector !== false);
   };
 
   const handleSaveEdit = async (id: number) => {
     const trimmedAr = editNameAr.trim();
     if (!trimmedAr) {
       toast.warning('الاسم العربي مطلوب.');
+      return;
+    }
+    if (currentTab.key === 'departments' && !editSectorId) {
+      toast.warning('يرجى اختيار القطاع أو المجموعة التنظيمية للإدارة.');
       return;
     }
     setSavingId(id);
@@ -235,6 +293,12 @@ export const OrganizationCatalogPage: React.FC = () => {
         body: JSON.stringify({
           nameAr: trimmedAr,
           nameEn: editNameEn.trim() || null,
+          ...(currentTab.key === 'sectors'
+            ? { isOfficialSector: editIsOfficialSector }
+            : {}),
+          ...(currentTab.key === 'departments'
+            ? { sectorId: Number(editSectorId) }
+            : {}),
           ...(currentTab.key === 'job-titles'
             ? { departmentId: editDepartmentId ? Number(editDepartmentId) : null }
             : {}),
@@ -247,6 +311,27 @@ export const OrganizationCatalogPage: React.FC = () => {
       toast.error(err instanceof Error ? err.message : 'تعذر تحديث العنصر.');
     } finally {
       setSavingId(null);
+    }
+  };
+
+  const handleToggleActive = async (item: CatalogRecord) => {
+    const nextActive = item.isActive === false;
+    setTogglingId(item.id);
+    try {
+      await apiClient(`${currentTab.endpoint}/${item.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isActive: nextActive }),
+      });
+      toast.success(
+        nextActive
+          ? `تمت إعادة تفعيل "${item.nameAr}" بنجاح.`
+          : `تم تعطيل "${item.nameAr}" ولن يظهر في قوائم التسجيل الجديدة.`
+      );
+      await fetchItems();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'تعذر تحديث حالة التفعيل.');
+    } finally {
+      setTogglingId(null);
     }
   };
 
@@ -436,6 +521,40 @@ export const OrganizationCatalogPage: React.FC = () => {
             />
           </div>
 
+          {currentTab.key === 'departments' && (
+            <div className="sm:col-span-3 flex flex-col gap-1.5">
+              <label htmlFor="org-new-sector" className="text-xs font-semibold text-text">
+                القطاع / المجموعة التنظيمية <span className="text-danger">*</span>
+              </label>
+              <StyledSelect
+                id="org-new-sector"
+                dataTestId="org-new-sector-select"
+                disabled={isAdding}
+                value={newSectorId}
+                onChange={(val) => setNewSectorId(val)}
+                options={sectorsList.map((sec) => ({
+                  value: String(sec.id),
+                  label: sec.isOfficialSector === false ? `${sec.nameAr} (مجموعة تنظيمية)` : sec.nameAr,
+                }))}
+              />
+            </div>
+          )}
+
+          {currentTab.key === 'sectors' && (
+            <div className="sm:col-span-3 flex items-center gap-2 pb-2">
+              <input
+                id="org-new-official-sector"
+                type="checkbox"
+                checked={newIsOfficialSector}
+                onChange={(e) => setNewIsOfficialSector(e.target.checked)}
+                className="rounded border-border text-primary"
+              />
+              <label htmlFor="org-new-official-sector" className="text-xs font-semibold text-text cursor-pointer">
+                قطاع رسمي بالهيكل
+              </label>
+            </div>
+          )}
+
           {currentTab.key === 'job-titles' && (
             <div className="sm:col-span-3 flex flex-col gap-1.5">
               <label htmlFor="org-new-dept" className="text-xs font-semibold text-text">
@@ -492,6 +611,28 @@ export const OrganizationCatalogPage: React.FC = () => {
               className="w-full bg-bg text-text text-sm rounded-lg border border-border focus:border-primary py-1.5 px-3 outline-none"
             />
           </div>
+
+          {currentTab.key === 'departments' && (
+            <div className="sm:col-span-3 flex flex-col gap-1">
+              <label htmlFor="org-filter-sector" className="text-xs font-semibold text-text-muted">
+                تصفية حسب القطاع
+              </label>
+              <StyledSelect
+                id="org-filter-sector"
+                dataTestId="org-filter-sector-select"
+                size="sm"
+                value={sectorFilter}
+                onChange={(val) => setSectorFilter(val)}
+                options={[
+                  { value: 'all', label: 'كافة القطاعات (الكل)' },
+                  ...sectorsList.map((sec) => ({
+                    value: String(sec.id),
+                    label: sec.nameAr,
+                  })),
+                ]}
+              />
+            </div>
+          )}
 
           {currentTab.key === 'job-titles' && (
             <div className="sm:col-span-3 flex flex-col gap-1">
@@ -601,6 +742,30 @@ export const OrganizationCatalogPage: React.FC = () => {
                         aria-label="الاسم بالإنجليزية"
                         className="w-full bg-bg text-text text-sm rounded-lg border border-border focus:border-primary py-1.5 px-3 outline-none text-left"
                       />
+                      {currentTab.key === 'departments' && (
+                        <StyledSelect
+                          value={editSectorId}
+                          onChange={(val) => setEditSectorId(val)}
+                          disabled={savingId === item.id}
+                          ariaLabel="القطاع / المجموعة التنظيمية"
+                          options={sectorsList.map((sec) => ({
+                            value: String(sec.id),
+                            label: sec.isOfficialSector === false ? `${sec.nameAr} (مجموعة تنظيمية)` : sec.nameAr,
+                          }))}
+                        />
+                      )}
+                      {currentTab.key === 'sectors' && (
+                        <label className="flex items-center gap-2 text-xs font-semibold text-text cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={editIsOfficialSector}
+                            onChange={(e) => setEditIsOfficialSector(e.target.checked)}
+                            disabled={savingId === item.id}
+                            className="rounded border-border text-primary"
+                          />
+                          <span>قطاع رسمي</span>
+                        </label>
+                      )}
                       {currentTab.key === 'job-titles' && (
                         <StyledSelect
                           value={editDepartmentId}
@@ -621,6 +786,25 @@ export const OrganizationCatalogPage: React.FC = () => {
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="text-sm font-semibold text-text-heading">{item.nameAr}</p>
+                        {item.isActive === false ? (
+                          <Badge variant="danger" size="sm">
+                            معطل
+                          </Badge>
+                        ) : (
+                          <Badge variant="success" size="sm">
+                            نشط
+                          </Badge>
+                        )}
+                        {currentTab.key === 'sectors' && (
+                          <Badge variant={item.isOfficialSector === false ? 'warning' : 'primary'} size="sm">
+                            {item.isOfficialSector === false ? 'مجموعة تنظيمية غير رسمية' : 'قطاع رسمي'}
+                          </Badge>
+                        )}
+                        {currentTab.key === 'departments' && item.sectorNameAr && (
+                          <Badge variant={item.sectorIsOfficial === false ? 'warning' : 'primary'} size="sm">
+                            {item.sectorNameAr}
+                          </Badge>
+                        )}
                         {currentTab.key === 'job-titles' && (
                           <Badge variant={item.departmentNameAr ? 'primary' : 'neutral'} size="sm">
                             {item.departmentNameAr || 'عام (لكل الإدارات)'}
@@ -696,6 +880,18 @@ export const OrganizationCatalogPage: React.FC = () => {
                       </>
                     ) : (
                       <>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          isLoading={togglingId === item.id}
+                          disabled={deletingId === item.id || checkingDepsId === item.id || togglingId === item.id}
+                          onClick={() => handleToggleActive(item)}
+                          data-testid={`org-toggle-active-btn-${item.id}`}
+                        >
+                          <Icon name={item.isActive === false ? 'checkCircle' : 'close'} size="sm" className="ml-1" />
+                          {item.isActive === false ? 'تفعيل' : 'تعطيل'}
+                        </Button>
                         <Button
                           type="button"
                           variant="outline"

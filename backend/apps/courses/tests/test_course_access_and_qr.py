@@ -231,7 +231,8 @@ class CourseAccessAndQrTests(APITestCase):
             modules_payload=[{"title": "وحدة", "order": 1, "items": [{"title": "درس", "itemType": "video", "order": 1}]}],
         )
         sub_t = submit_course_for_review(actor=self.lecturer, course=targeted_course)
-        decide_course_review(reviewer=self.admin, submission=sub_t, decision="approve")
+        with self.captureOnCommitCallbacks(execute=True):
+            decide_course_review(reviewer=self.admin, submission=sub_t, decision="approve")
 
         self.assertTrue(
             NotificationItem.objects.filter(
@@ -270,6 +271,7 @@ class CourseAccessAndQrTests(APITestCase):
         )
         sub = submit_course_for_review(actor=self.lecturer, course=dept_course)
         decide_course_review(reviewer=self.admin, submission=sub, decision="approve")
+        dept_course.refresh_from_db()
 
         # Enroll trainee2 directly while in dept_a
         self.client.force_authenticate(user=self.lecturer)
@@ -326,3 +328,75 @@ class CourseAccessAndQrTests(APITestCase):
         resp_del = self.client.delete(f"/api/lecturer/courses/{temp_course.id}")
         self.assertEqual(resp_del.status_code, status.HTTP_200_OK)
         self.assertFalse(Course.objects.filter(pk=temp_course.id).exists())
+
+    def test_sector_targeting_and_external_training_isolation(self) -> None:
+        from apps.courses.models import CourseAudienceSector
+        from apps.organization.models import Sector
+
+        sec_a = Sector.objects.filter(is_official_sector=True).order_by("id").first()
+        sec_md = Sector.objects.get(name_ar="يتبع العضو المنتدب")
+        dept_a = OrganizationalDepartment.objects.create(name_ar="إدارة اختبار القطاع", sector=sec_a)
+        dept_md = OrganizationalDepartment.objects.filter(sector=sec_md).first()
+        UserOrganizationalDepartment.objects.create(user=self.trainee1, department=dept_a)
+        UserOrganizationalDepartment.objects.create(user=self.trainee2, department=dept_md)
+
+        ext_trainee = User.objects.create_user(
+            phone_e164="+201099000099",
+            password="StrongPass!123",
+            role=self.roles["trainee"],
+            full_name="متدرب خارجي اختباري",
+            national_id="29501010109099",
+            marital_status=self.marital,
+            appointment_date=datetime.date(2020, 1, 1),
+            military_service_status=self.military,
+            educational_qualification="بكالوريوس",
+            address="القاهرة",
+            date_of_birth=datetime.date(1995, 1, 1),
+            metro_line=None,
+            registration_type="external_training",
+        )
+
+        sector_course = create_course(
+            actor=self.lecturer,
+            title="دورة مستهدفة للقطاع",
+            description="وصف",
+            course_type="main",
+            primary_lecturer=self.lecturer,
+        )
+        sector_course.access_mode = "targeted"
+        sector_course.save(update_fields=["access_mode", "updated_at"])
+        CourseAudienceSector.objects.create(course=sector_course, sector=sec_a)
+        save_course_draft(
+            actor=self.lecturer,
+            course=sector_course,
+            title_snapshot="دورة مستهدفة للقطاع",
+            modules_payload=[{"title": "وحدة", "order": 1, "items": [{"title": "درس", "itemType": "video", "order": 1}]}],
+        )
+        sub_s = submit_course_for_review(actor=self.lecturer, course=sector_course)
+        decide_course_review(reviewer=self.admin, submission=sub_s, decision="approve")
+        sector_course.refresh_from_db()
+
+        self.assertTrue(is_course_visible_to_trainee(self.trainee1, sector_course))
+        self.assertFalse(is_course_visible_to_trainee(self.trainee2, sector_course))
+        self.assertFalse(is_course_visible_to_trainee(ext_trainee, sector_course))
+
+        # Empty-audience targeted course must NOT leak to external_training trainees
+        empty_targeted = create_course(
+            actor=self.lecturer,
+            title="دورة داخلية بدون جمهور محدد",
+            description="وصف",
+            course_type="main",
+            primary_lecturer=self.lecturer,
+        )
+        empty_targeted.access_mode = "targeted"
+        empty_targeted.save(update_fields=["access_mode", "updated_at"])
+        save_course_draft(
+            actor=self.lecturer,
+            course=empty_targeted,
+            title_snapshot="دورة داخلية بدون جمهور محدد",
+            modules_payload=[{"title": "وحدة", "order": 1, "items": [{"title": "درس", "itemType": "video", "order": 1}]}],
+        )
+        sub_e = submit_course_for_review(actor=self.lecturer, course=empty_targeted)
+        decide_course_review(reviewer=self.admin, submission=sub_e, decision="approve")
+        empty_targeted.refresh_from_db()
+        self.assertFalse(is_course_visible_to_trainee(ext_trainee, empty_targeted))

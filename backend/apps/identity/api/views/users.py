@@ -75,29 +75,41 @@ def _validate_admin_password(raw_pw: str, *, phone_e164: str = "", full_name: st
 def _assign_user_department_and_job(
     *,
     user: User,
-    dept_name: str,
-    job_name: str,
+    dept_name: str = "",
+    job_name: str = "",
+    dept_id: int | None = None,
+    job_id: int | None = None,
     replace_existing: bool = False,
 ) -> None:
     """Link User to department and job title while respecting SQL Server composite FKs."""
-    if not dept_name:
+    dept_obj = None
+    if dept_id is not None:
+        dept_obj = OrganizationalDepartment.objects.filter(pk=dept_id).first()
+    elif dept_name:
+        dept_obj, _ = OrganizationalDepartment.objects.get_or_create(name_ar=dept_name)
+
+    if dept_obj is None:
         if replace_existing:
             # Remove dependent UserJobTitle rows first (fk_userjobtitle_user_dept) before clearing UserOrganizationalDepartment
             UserJobTitle.objects.filter(user=user).delete()
             UserOrganizationalDepartment.objects.filter(user=user).delete()
         return
-    dept_obj, _ = OrganizationalDepartment.objects.get_or_create(name_ar=dept_name)
+
     if replace_existing:
         # Remove dependent UserJobTitle rows before changing UserOrganizationalDepartment (fk_userjobtitle_user_dept)
         UserJobTitle.objects.filter(user=user).delete()
         UserOrganizationalDepartment.objects.filter(user=user).exclude(department=dept_obj).delete()
     UserOrganizationalDepartment.objects.get_or_create(user=user, department=dept_obj)
 
-    if job_name:
+    job_obj = None
+    if job_id is not None:
+        job_obj = JobTitle.objects.filter(pk=job_id).first()
+    elif job_name:
         job_obj, _ = JobTitle.objects.get_or_create(
             name_ar=job_name,
             defaults={"department": dept_obj},
         )
+    if job_obj is not None:
         # Ensure fk_userjobtitle_dept_job composite parent exists in organization_departmentjobtitle
         DepartmentJobTitle.objects.get_or_create(department=dept_obj, job_title=job_obj)
         UserJobTitle.objects.get_or_create(user=user, department=dept_obj, job_title=job_obj)
@@ -142,27 +154,47 @@ def _format_marital_status_for_gender(marital_obj, gender: str | None) -> str:
     return _MARITAL_LABELS_BY_GENDER.get(g, {}).get(code) or marital_obj.name_ar
 
 
-def _resolve_user_org_labels(user: User) -> tuple[str, str]:
-    """Resolve display Arabic department and job title names for a single user."""
+def _resolve_user_org_details(user: User) -> dict[str, object]:
+    """Resolve sector, department, and job title details (including IDs & active status) for a user."""
     dept_link = (
         UserOrganizationalDepartment.objects.filter(user=user)
-        .select_related("department")
+        .select_related("department", "department__sector")
         .order_by("id")
         .first()
     )
     job_link = (
         UserJobTitle.objects.filter(user=user)
-        .select_related("job_title", "department")
+        .select_related("job_title", "department", "department__sector")
         .order_by("id")
         .first()
     )
-    dept_name = (
-        job_link.department.name_ar
+    dept_obj = (
+        job_link.department
         if job_link and job_link.department
-        else (dept_link.department.name_ar if dept_link and dept_link.department else "")
+        else (dept_link.department if dept_link and dept_link.department else None)
     )
-    job_name = job_link.job_title.name_ar if job_link and job_link.job_title else ""
-    return dept_name, job_name
+    sector_obj = dept_obj.sector if dept_obj and dept_obj.sector else None
+    job_obj = job_link.job_title if job_link and job_link.job_title else None
+    is_external = getattr(user, "registration_type", "internal_employee") == "external_training"
+    return {
+        "sectorId": sector_obj.id if sector_obj else None,
+        "sector": "متدرب خارجي" if is_external else (sector_obj.name_ar if sector_obj else ""),
+        "sectorNameAr": "متدرب خارجي" if is_external else (sector_obj.name_ar if sector_obj else ""),
+        "sectorIsOfficial": bool(sector_obj.is_official_sector) if sector_obj else None,
+        "sectorIsActive": bool(sector_obj.is_active) if sector_obj else True,
+        "departmentId": dept_obj.id if dept_obj else None,
+        "department": dept_obj.name_ar if dept_obj else "",
+        "departmentIsActive": bool(dept_obj.is_active) if dept_obj else True,
+        "jobTitleId": job_obj.id if job_obj else None,
+        "jobTitle": job_obj.name_ar if job_obj else "",
+        "jobTitleIsActive": bool(job_obj.is_active) if job_obj else True,
+    }
+
+
+def _resolve_user_org_labels(user: User) -> tuple[str, str]:
+    """Resolve display Arabic department and job title names for a single user."""
+    details = _resolve_user_org_details(user)
+    return str(details["department"] or ""), str(details["jobTitle"] or "")
 
 
 def _serialize_managed_user(
@@ -170,8 +202,11 @@ def _serialize_managed_user(
     *,
     department: str,
     job_title: str,
+    org_details: dict[str, object] | None = None,
 ) -> dict[str, object]:
     """Serialize a User instance into the canonical ManagedUserDTO shape."""
+    details = org_details or _resolve_user_org_details(user)
+    reg_type = getattr(user, "registration_type", "internal_employee") or "internal_employee"
     return {
         "id": str(user.id),
         "name": user.full_name,
@@ -182,8 +217,18 @@ def _serialize_managed_user(
         "email": user.email or user.phone_e164,
         "role": "user" if user.role_id == "trainee" else user.role_id,
         "status": (user.status or "Active").lower(),
-        "department": department,
-        "jobTitle": job_title,
+        "registrationType": reg_type,
+        "sectorId": details.get("sectorId"),
+        "sector": details.get("sector", ""),
+        "sectorNameAr": details.get("sectorNameAr", ""),
+        "sectorIsOfficial": details.get("sectorIsOfficial"),
+        "sectorIsActive": details.get("sectorIsActive", True),
+        "departmentId": details.get("departmentId"),
+        "department": department or str(details.get("department") or ""),
+        "departmentIsActive": details.get("departmentIsActive", True),
+        "jobTitleId": details.get("jobTitleId"),
+        "jobTitle": job_title or str(details.get("jobTitle") or ""),
+        "jobTitleIsActive": details.get("jobTitleIsActive", True),
         "leadershipTitle": user.leadership_title or "",
         "employeeNumber": user.employee_number or "",
         "nationalId": user.national_id,
@@ -200,6 +245,7 @@ def _serialize_managed_user(
         "militaryServiceStatus": (
             user.military_service_status.name_ar if user.military_service_status else ""
         ),
+        "metroLineId": user.metro_line_id,
         "metroLine": user.metro_line.name_ar if user.metro_line else "",
         "createdAt": user.created_at.isoformat() if user.created_at else None,
         "initials": user.full_name[:2] if user.full_name else "م",
@@ -218,32 +264,21 @@ class ProfileView(APIView):
             .first()
             or request.user
         )
-        dept_link = (
-            UserOrganizationalDepartment.objects.filter(user=user)
-            .select_related("department")
-            .order_by("id")
-            .first()
-        )
-        job_link = (
-            UserJobTitle.objects.filter(user=user)
-            .select_related("job_title", "department")
-            .order_by("id")
-            .first()
-        )
-        dept_name = (
-            job_link.department.name_ar
-            if job_link and job_link.department
-            else (dept_link.department.name_ar if dept_link and dept_link.department else "")
-        )
-        job_name = job_link.job_title.name_ar if job_link and job_link.job_title else ""
-
+        org_details = _resolve_user_org_details(user)
         user_data = AuthenticatedUserSerializer(user).data
         user_data["name"] = user.full_name
         user_data["nameEn"] = user.full_name_en or ""
         user_data["role"] = "user" if user.role_id == "trainee" else user.role_id
         user_data["initials"] = user.full_name[:2] if user.full_name else "م"
-        user_data["department"] = dept_name
-        user_data["jobTitle"] = job_name
+        user_data["registrationType"] = getattr(user, "registration_type", "internal_employee") or "internal_employee"
+        user_data["sectorId"] = org_details.get("sectorId")
+        user_data["sector"] = org_details.get("sector", "")
+        user_data["sectorNameAr"] = org_details.get("sectorNameAr", "")
+        user_data["sectorIsOfficial"] = org_details.get("sectorIsOfficial")
+        user_data["departmentId"] = org_details.get("departmentId")
+        user_data["department"] = org_details.get("department", "")
+        user_data["jobTitleId"] = org_details.get("jobTitleId")
+        user_data["jobTitle"] = org_details.get("jobTitle", "")
         user_data["leadershipTitle"] = user.leadership_title or ""
         user_data["employeeNumber"] = user.employee_number or ""
         user_data["nationalId"] = user.national_id
@@ -302,38 +337,68 @@ class AdminUserListView(APIView):
         status_filter = request.query_params.get("status")
         if status_filter:
             qs = qs.filter(status=status_filter)
+        reg_type_filter = request.query_params.get("registrationType")
+        if reg_type_filter in {"internal_employee", "external_training"}:
+            qs = qs.filter(registration_type=reg_type_filter)
+        sector_id_filter = request.query_params.get("sectorId")
+        if sector_id_filter and str(sector_id_filter).isdigit():
+            qs = qs.filter(user_departments__department__sector_id=int(sector_id_filter)).distinct()
 
         from shared.db import chunked_in_queryset_list, slice_optional_pagination
 
         user_list, pagination_meta = slice_optional_pagination(qs, request, default_page_size=50, max_page_size=200)
         user_ids = [u.id for u in user_list]
         dept_map: dict[int, str] = {}
+        dept_obj_map: dict[int, OrganizationalDepartment] = {}
         for link in chunked_in_queryset_list(
-            UserOrganizationalDepartment.objects.select_related("department").order_by("id"),
+            UserOrganizationalDepartment.objects.select_related("department", "department__sector").order_by("id"),
             "user_id",
             user_ids,
         ):
             if link.user_id not in dept_map and link.department is not None:
                 dept_map[link.user_id] = link.department.name_ar
+                dept_obj_map[link.user_id] = link.department
         job_map: dict[int, str] = {}
+        job_obj_map: dict[int, JobTitle] = {}
         for jlink in chunked_in_queryset_list(
-            UserJobTitle.objects.select_related("job_title", "department").order_by("id"),
+            UserJobTitle.objects.select_related("job_title", "department", "department__sector").order_by("id"),
             "user_id",
             user_ids,
         ):
             if jlink.user_id not in job_map and jlink.job_title is not None:
                 job_map[jlink.user_id] = jlink.job_title.name_ar
+                job_obj_map[jlink.user_id] = jlink.job_title
             if jlink.user_id not in dept_map and jlink.department is not None:
                 dept_map[jlink.user_id] = jlink.department.name_ar
+                dept_obj_map[jlink.user_id] = jlink.department
 
-        users = [
-            _serialize_managed_user(
-                u,
-                department=dept_map.get(u.id, ""),
-                job_title=job_map.get(u.id, ""),
+        users = []
+        for u in user_list:
+            d_obj = dept_obj_map.get(u.id)
+            s_obj = d_obj.sector if d_obj and d_obj.sector else None
+            j_obj = job_obj_map.get(u.id)
+            is_ext = getattr(u, "registration_type", "internal_employee") == "external_training"
+            org_det = {
+                "sectorId": s_obj.id if s_obj else None,
+                "sector": "متدرب خارجي" if is_ext else (s_obj.name_ar if s_obj else ""),
+                "sectorNameAr": "متدرب خارجي" if is_ext else (s_obj.name_ar if s_obj else ""),
+                "sectorIsOfficial": bool(s_obj.is_official_sector) if s_obj else None,
+                "sectorIsActive": bool(s_obj.is_active) if s_obj else True,
+                "departmentId": d_obj.id if d_obj else None,
+                "department": d_obj.name_ar if d_obj else "",
+                "departmentIsActive": bool(d_obj.is_active) if d_obj else True,
+                "jobTitleId": j_obj.id if j_obj else None,
+                "jobTitle": j_obj.name_ar if j_obj else "",
+                "jobTitleIsActive": bool(j_obj.is_active) if j_obj else True,
+            }
+            users.append(
+                _serialize_managed_user(
+                    u,
+                    department=dept_map.get(u.id, ""),
+                    job_title=job_map.get(u.id, ""),
+                    org_details=org_det,
+                )
             )
-            for u in user_list
-        ]
         if pagination_meta is not None:
             return success_response({"users": users, "pagination": pagination_meta})
         return success_response(users)
@@ -445,21 +510,34 @@ class AdminUserListView(APIView):
             )
         else:
             military_obj = MilitaryServiceStatusCatalog.objects.order_by("id").first()
-        metro_line_obj = (
-            MetroLine.objects.filter(pk=metro_line_id).first()
-            if metro_line_id is not None
-            else MetroLine.objects.order_by("id").first()
-        )
-        if marital_obj is None or military_obj is None or metro_line_obj is None:
+        raw_reg_type = str(request.data.get("registrationType") or request.data.get("registration_type") or "internal_employee").strip()
+        registration_type = "external_training" if raw_reg_type == "external_training" else "internal_employee"
+
+        metro_line_obj = None
+        if registration_type != "external_training":
+            metro_line_obj = (
+                MetroLine.objects.filter(pk=metro_line_id).first()
+                if metro_line_id is not None
+                else MetroLine.objects.filter(is_active=True).order_by("id").first() or MetroLine.objects.order_by("id").first()
+            )
+            if metro_line_obj is None:
+                return error_response(
+                    "VALIDATION_ERROR",
+                    "يرجى تحديد خط المترو.",
+                    status.HTTP_400_BAD_REQUEST,
+                )
+        if marital_obj is None or military_obj is None:
             return error_response(
                 "VALIDATION_ERROR",
-                "يرجى تحديد الحالة الاجتماعية والموقف من التجنيد وخط المترو.",
+                "يرجى تحديد الحالة الاجتماعية والموقف من التجنيد.",
                 status.HTTP_400_BAD_REQUEST,
             )
 
-        dept_name = str(request.data.get("department") or "").strip()
-        job_name = str(request.data.get("jobTitle") or "").strip()
-        leadership_title = str(request.data.get("leadershipTitle") or "").strip() or None
+        dept_id = _safe_pk(request.data.get("departmentId")) if registration_type != "external_training" else None
+        job_id = _safe_pk(request.data.get("jobTitleId")) if registration_type != "external_training" else None
+        dept_name = "" if registration_type == "external_training" else str(request.data.get("department") or "").strip()
+        job_name = "" if registration_type == "external_training" else str(request.data.get("jobTitle") or "").strip()
+        leadership_title = None if registration_type == "external_training" else (str(request.data.get("leadershipTitle") or "").strip() or None)
         raw_employee_number = (
             request.data.get("employeeNumber")
             or request.data.get("employee_number")
@@ -494,6 +572,7 @@ class AdminUserListView(APIView):
                     date_of_birth=dob,
                     service_end_date=service_end_date,
                     metro_line=metro_line_obj,
+                    registration_type=registration_type,
                     role_id=role_id,
                     password=password,
                     email=email,
@@ -508,6 +587,8 @@ class AdminUserListView(APIView):
                     user=user,
                     dept_name=dept_name,
                     job_name=job_name,
+                    dept_id=dept_id,
+                    job_id=job_id,
                     replace_existing=False,
                 )
 
@@ -530,24 +611,14 @@ class AdminUserListView(APIView):
         except IntegrityError:
             return error_response("CONFLICT", "تعارض في البيانات الفريدة (رقم الهاتف أو الرقم القومي أو البريد).", status.HTTP_409_CONFLICT)
 
+        org_details = _resolve_user_org_details(user)
         return success_response(
-            {
-                "id": str(user.id),
-                "name": user.full_name,
-                "nameEn": user.full_name_en or "",
-                "username": user.phone_e164,
-                "phoneE164": user.phone_e164,
-                "phone": user.phone_e164,
-                "email": user.email or user.phone_e164,
-                "role": "user" if user.role_id == "trainee" else user.role_id,
-                "status": user.status.lower(),
-                "department": dept_name,
-                "jobTitle": job_name,
-                "leadershipTitle": user.leadership_title or "",
-                "employeeNumber": user.employee_number or "",
-                "metroLine": metro_line_obj.name_ar if metro_line_obj else "",
-                "initials": user.full_name[:2] if user.full_name else "م",
-            },
+            _serialize_managed_user(
+                user,
+                department=str(org_details.get("department") or ""),
+                job_title=str(org_details.get("jobTitle") or ""),
+                org_details=org_details,
+            ),
             status_code=status.HTTP_201_CREATED,
         )
 
@@ -669,20 +740,29 @@ class AdminUserDeleteView(APIView):
                 target.military_service_status = na_obj
 
         old_line_id = target.metro_line_id
+        old_reg_type = getattr(target, "registration_type", "internal_employee") or "internal_employee"
         old_dept_ids = set(UserOrganizationalDepartment.objects.filter(user=target).values_list("department_id", flat=True))
         old_job_ids = set(target.user_job_titles.values_list("job_title_id", flat=True))
 
-        if "metroLineId" in data or "metro_line_id" in data:
-            raw_line = data.get("metroLineId") or data.get("metro_line_id")
-            if raw_line is not None and raw_line != "":
-                line_id = _safe_pk(raw_line)
-                line_obj = MetroLine.objects.filter(pk=line_id).first() if line_id is not None else None
-                if line_obj is None:
-                    return error_response("VALIDATION_ERROR", "خط المترو غير صالح.", status.HTTP_400_BAD_REQUEST)
-                target.metro_line = line_obj
+        if "registrationType" in data or "registration_type" in data:
+            raw_rt = str(data.get("registrationType") or data.get("registration_type") or "internal_employee").strip()
+            target.registration_type = "external_training" if raw_rt == "external_training" else "internal_employee"
 
-        if "leadershipTitle" in data:
-            target.leadership_title = str(data.get("leadershipTitle") or "").strip() or None
+        is_external = getattr(target, "registration_type", "internal_employee") == "external_training"
+        if is_external:
+            target.metro_line = None
+            target.leadership_title = None
+        else:
+            if "metroLineId" in data or "metro_line_id" in data:
+                raw_line = data.get("metroLineId") or data.get("metro_line_id")
+                if raw_line is not None and raw_line != "":
+                    line_id = _safe_pk(raw_line)
+                    line_obj = MetroLine.objects.filter(pk=line_id).first() if line_id is not None else None
+                    if line_obj is None:
+                        return error_response("VALIDATION_ERROR", "خط المترو غير صالح.", status.HTTP_400_BAD_REQUEST)
+                    target.metro_line = line_obj
+            if "leadershipTitle" in data:
+                target.leadership_title = str(data.get("leadershipTitle") or "").strip() or None
 
         if "employeeNumber" in data or "employee_number" in data or "employeeId" in data:
             raw_emp = (
@@ -733,9 +813,20 @@ class AdminUserDeleteView(APIView):
         if password_changed and target.id != request.user.id:
             invalidate_user_sessions(target.id)
 
-        if "department" in data or "jobTitle" in data:
+        if is_external:
+            _assign_user_department_and_job(
+                user=target,
+                dept_name="",
+                job_name="",
+                replace_existing=True,
+            )
+        elif "departmentId" in data or "jobTitleId" in data or "department" in data or "jobTitle" in data:
+            dept_id_val = _safe_pk(data.get("departmentId")) if "departmentId" in data else None
+            job_id_val = _safe_pk(data.get("jobTitleId")) if "jobTitleId" in data else None
             if "department" in data:
                 dept_name = str(data.get("department") or "").strip()
+            elif "departmentId" in data:
+                dept_name = ""
             else:
                 existing_dept = (
                     UserOrganizationalDepartment.objects.filter(user=target)
@@ -746,6 +837,8 @@ class AdminUserDeleteView(APIView):
                 dept_name = existing_dept.department.name_ar if existing_dept and existing_dept.department else ""
             if "jobTitle" in data:
                 job_name = str(data.get("jobTitle") or "").strip()
+            elif "jobTitleId" in data:
+                job_name = ""
             else:
                 existing_job = (
                     UserJobTitle.objects.filter(user=target)
@@ -758,14 +851,17 @@ class AdminUserDeleteView(APIView):
                 user=target,
                 dept_name=dept_name,
                 job_name=job_name,
+                dept_id=dept_id_val,
+                job_id=job_id_val,
                 replace_existing=True,
             )
 
         new_line_id = target.metro_line_id
+        new_reg_type = getattr(target, "registration_type", "internal_employee") or "internal_employee"
         new_dept_ids = set(UserOrganizationalDepartment.objects.filter(user=target).values_list("department_id", flat=True))
         new_job_ids = set(target.user_job_titles.values_list("job_title_id", flat=True))
         revoked_courses = []
-        if old_line_id != new_line_id or old_dept_ids != new_dept_ids or old_job_ids != new_job_ids:
+        if old_line_id != new_line_id or old_reg_type != new_reg_type or old_dept_ids != new_dept_ids or old_job_ids != new_job_ids:
             from apps.learning.services.learning_service import reconcile_user_enrollments_on_org_change
 
             revoked_courses = reconcile_user_enrollments_on_org_change(actor=request.user, user=target)
@@ -793,38 +889,16 @@ class AdminUserDeleteView(APIView):
             },
         )
 
+        org_details = _resolve_user_org_details(target)
         return success_response(
             {
-                "id": str(target.id),
-                "name": target.full_name,
-                "nameEn": target.full_name_en or "",
-                "username": target.phone_e164,
-                "phoneE164": target.phone_e164,
-                "phone": target.phone_e164,
-                "email": target.email or target.phone_e164,
-                "role": "user" if target.role_id == "trainee" else target.role_id,
-                "status": target.status.lower(),
-                "department": dept_out,
-                "jobTitle": job_out,
-                "leadershipTitle": target.leadership_title or "",
-                "employeeNumber": target.employee_number or "",
-                "nationalId": target.national_id,
-                "gender": target.gender or "male",
-                "genderLabel": _gender_label_ar(target.gender),
-                "dateOfBirth": target.date_of_birth.isoformat() if target.date_of_birth else None,
-                "appointmentDate": target.appointment_date.isoformat() if target.appointment_date else None,
-                "serviceEndDate": target.service_end_date.isoformat() if target.service_end_date else None,
-                "address": target.address or "",
-                "educationalQualification": target.educational_qualification or "",
-                "maritalStatusId": target.marital_status_id,
-                "maritalStatus": _format_marital_status_for_gender(target.marital_status, target.gender),
-                "militaryServiceStatusId": target.military_service_status_id,
-                "militaryServiceStatus": (
-                    target.military_service_status.name_ar if target.military_service_status else ""
+                **_serialize_managed_user(
+                    target,
+                    department=dept_out,
+                    job_title=job_out,
+                    org_details=org_details,
                 ),
-                "metroLine": target.metro_line.name_ar if target.metro_line else "",
                 "revokedCourseTitles": [c.title for c in revoked_courses],
-                "initials": target.full_name[:2] if target.full_name else "م",
             }
         )
 
@@ -1104,6 +1178,7 @@ class AdminUserTranscriptView(APIView):
         enrolled_count = len(courses)
         avg_rate = round(progress_sum / enrolled_count) if enrolled_count > 0 else 0
 
+        org_details_tr = _resolve_user_org_details(target)
         user_payload = {
             "id": str(target.id),
             "name": target.full_name,
@@ -1114,7 +1189,14 @@ class AdminUserTranscriptView(APIView):
             "email": target.email or target.phone_e164,
             "role": "user" if target.role_id == "trainee" else target.role_id,
             "status": target.status.lower(),
+            "registrationType": getattr(target, "registration_type", "internal_employee") or "internal_employee",
+            "sectorId": org_details_tr.get("sectorId"),
+            "sector": org_details_tr.get("sector", ""),
+            "sectorNameAr": org_details_tr.get("sectorNameAr", ""),
+            "sectorIsOfficial": org_details_tr.get("sectorIsOfficial"),
+            "departmentId": org_details_tr.get("departmentId"),
             "department": dept_name,
+            "jobTitleId": org_details_tr.get("jobTitleId"),
             "jobTitle": job_name,
             "leadershipTitle": target.leadership_title or "",
             "employeeNumber": target.employee_number or "",

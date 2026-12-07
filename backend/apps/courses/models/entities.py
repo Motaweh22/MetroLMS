@@ -158,6 +158,30 @@ class CourseAssistantLecturer(models.Model):
         ]
 
 
+class CourseAudienceSector(models.Model):
+    """M:N Course audience targeting by Organizational Sector."""
+
+    id = models.BigAutoField(primary_key=True)
+    course = models.ForeignKey(
+        Course,
+        on_delete=models.DO_NOTHING,
+        db_column="course_id",
+        related_name="audience_sectors",
+    )
+    sector = models.ForeignKey(
+        "organization.Sector",
+        on_delete=models.DO_NOTHING,
+        db_column="sector_id",
+        related_name="audience_courses",
+    )
+
+    class Meta:
+        db_table = "courses_courseaudiencesector"
+        constraints = [
+            models.UniqueConstraint(fields=["course", "sector"], name="uq_course_aud_sector"),
+        ]
+
+
 class CourseAudienceDepartment(models.Model):
     """M:N Course audience targeting by OrganizationalDepartment."""
 

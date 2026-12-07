@@ -301,6 +301,7 @@ def get_lecturer_course_performance(*, course: Course) -> dict:
     # Bulk-resolve real department & job title for all enrolled learners
     job_by_user: dict[int, str] = {}
     dept_by_user: dict[int, str] = {}
+    sector_by_user: dict[int, str] = {}
     overdue_user_ids: set[int] = set()
     if user_ids:
         from apps.groups.models import GroupCourseAssignment, GroupMembership
@@ -308,20 +309,24 @@ def get_lecturer_course_performance(*, course: Course) -> dict:
 
         for jl in (
             UserJobTitle.objects.filter(user_id__in=user_ids)
-            .select_related("job_title", "department")
+            .select_related("job_title", "department", "department__sector")
             .order_by("id")
         ):
             if jl.user_id not in job_by_user and jl.job_title:
                 job_by_user[jl.user_id] = jl.job_title.name_ar
             if jl.user_id not in dept_by_user and jl.department:
                 dept_by_user[jl.user_id] = jl.department.name_ar
+                if jl.department.sector:
+                    sector_by_user[jl.user_id] = jl.department.sector.name_ar
         for dl in (
             UserOrganizationalDepartment.objects.filter(user_id__in=user_ids)
-            .select_related("department")
+            .select_related("department", "department__sector")
             .order_by("id")
         ):
             if dl.user_id not in dept_by_user and dl.department:
                 dept_by_user[dl.user_id] = dl.department.name_ar
+                if dl.department.sector:
+                    sector_by_user[dl.user_id] = dl.department.sector.name_ar
 
         overdue_group_ids = list(
             GroupCourseAssignment.objects.filter(
@@ -371,13 +376,16 @@ def get_lecturer_course_performance(*, course: Course) -> dict:
         else:
             status_key = "not_started"
             status_ar = "لم يبدأ"
+        is_ext_learner = getattr(enr.user, "registration_type", "internal_employee") == "external_training"
         learners.append(
             {
                 "userId": str(enr.user_id),
                 "name": enr.user.full_name,
                 "fullName": enr.user.full_name,
-                "jobTitle": job_by_user.get(enr.user_id, "متدرب"),
-                "department": dept_by_user.get(enr.user_id, ""),
+                "registrationType": getattr(enr.user, "registration_type", "internal_employee") or "internal_employee",
+                "sector": "متدرب خارجي" if is_ext_learner else sector_by_user.get(enr.user_id, ""),
+                "jobTitle": "متدرب خارجي" if is_ext_learner else job_by_user.get(enr.user_id, "متدرب"),
+                "department": "" if is_ext_learner else dept_by_user.get(enr.user_id, ""),
                 "phone": enr.user.phone_e164,
                 "hasActiveAccess": has_access,
                 "progressPercent": pct,

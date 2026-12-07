@@ -120,9 +120,16 @@ class User(AbstractBaseUser):
     service_end_date = models.DateField(null=True, blank=True)
     metro_line = models.ForeignKey(
         "organization.MetroLine",
+        null=True,
+        blank=True,
         on_delete=models.DO_NOTHING,
         db_column="metro_line_id",
         related_name="users",
+    )
+    registration_type = models.CharField(
+        max_length=32,
+        default="internal_employee",
+        db_default="internal_employee",
     )
     email = models.EmailField(max_length=254, null=True, blank=True)
     employee_number = models.CharField(max_length=50, null=True, blank=True)
@@ -149,6 +156,10 @@ class User(AbstractBaseUser):
             models.CheckConstraint(
                 condition=Q(gender__in=["male", "female"]),
                 name="ck_identity_user_gender_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(registration_type__in=["internal_employee", "external_training"]),
+                name="ck_identity_user_reg_type_valid",
             ),
             models.CheckConstraint(
                 condition=Q(service_end_date__isnull=True) | Q(service_end_date__gte=F("appointment_date")),

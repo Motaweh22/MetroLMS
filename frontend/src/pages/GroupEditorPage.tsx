@@ -398,7 +398,7 @@ export const GroupEditorPage: React.FC = () => {
           name: fromGroup?.name || aid,
           username: aid,
           email: fromGroup?.email || '',
-          jobTitle: fromGroup?.jobTitle || 'محاضر معتمد',
+          jobTitle: fromGroup?.jobTitle || '',
           department: fromGroup?.department || '',
           phone: fromGroup?.phone || undefined,
           status: 'active' as const,

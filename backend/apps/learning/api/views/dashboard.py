@@ -290,17 +290,26 @@ class DashboardView(APIView):
             from apps.organization.models import UserJobTitle, UserOrganizationalDepartment
 
             job_link = (
-                UserJobTitle.objects.filter(user=user).select_related("job_title", "department").order_by("id").first()
+                UserJobTitle.objects.filter(user=user)
+                .select_related("job_title", "department", "department__sector")
+                .order_by("id")
+                .first()
             )
             dept_link = (
-                UserOrganizationalDepartment.objects.filter(user=user).select_related("department").order_by("id").first()
+                UserOrganizationalDepartment.objects.filter(user=user)
+                .select_related("department", "department__sector")
+                .order_by("id")
+                .first()
             )
-            real_job_title = job_link.job_title.name_ar if job_link and job_link.job_title else "متدرب"
-            real_department = (
-                job_link.department.name_ar
+            is_ext_user = getattr(user, "registration_type", "internal_employee") == "external_training"
+            real_job_title = "متدرب خارجي" if is_ext_user else (job_link.job_title.name_ar if job_link and job_link.job_title else "متدرب")
+            dept_obj = (
+                job_link.department
                 if job_link and job_link.department
-                else (dept_link.department.name_ar if dept_link and dept_link.department else "")
+                else (dept_link.department if dept_link and dept_link.department else None)
             )
+            real_department = "" if is_ext_user else (dept_obj.name_ar if dept_obj else "")
+            real_sector = "متدرب خارجي" if is_ext_user else (dept_obj.sector.name_ar if dept_obj and dept_obj.sector else "")
 
             return success_response(
                 {
@@ -308,6 +317,8 @@ class DashboardView(APIView):
                     "welcome": {
                         "name": user.full_name,
                         "dateAr": now.strftime("%Y-%m-%d"),
+                        "registrationType": getattr(user, "registration_type", "internal_employee") or "internal_employee",
+                        "sector": real_sector,
                         "jobTitle": real_job_title,
                         "department": real_department,
                     },
@@ -363,7 +374,10 @@ class DashboardView(APIView):
             from apps.organization.models import UserOrganizationalDepartment
 
             lec_dept = (
-                UserOrganizationalDepartment.objects.filter(user=user).select_related("department").order_by("id").first()
+                UserOrganizationalDepartment.objects.filter(user=user)
+                .select_related("department", "department__sector")
+                .order_by("id")
+                .first()
             )
             return success_response(
                 {
@@ -371,6 +385,7 @@ class DashboardView(APIView):
                     "welcome": {
                         "name": user.full_name,
                         "roleTitle": "محاضر معتمد",
+                        "sector": lec_dept.department.sector.name_ar if lec_dept and lec_dept.department and lec_dept.department.sector else "",
                         "department": lec_dept.department.name_ar if lec_dept and lec_dept.department else "",
                     },
                     "stats": {

@@ -22,15 +22,28 @@ export interface CourseVisibilityItem {
   title: string;
   lifecycleStatus: string;
   accessMode: string;
+  targetSectorIds?: string[];
   targetDepartmentIds: string[];
   targetJobTitleIds: string[];
+  targetMetroLineIds?: string[];
   targetLeadershipTitles?: string[];
+}
+
+export interface OrgSectorOption {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  isOfficialSector?: boolean;
+  isActive?: boolean;
 }
 
 export interface OrgDepartmentOption {
   id: string;
   nameAr: string;
   nameEn: string;
+  sectorId?: string | null;
+  sectorNameAr?: string | null;
+  isActive?: boolean;
 }
 
 export interface OrgJobTitleOption {
@@ -43,6 +56,7 @@ export interface OrgJobTitleOption {
 
 export interface CourseVisibilityCatalogResponse {
   courses: CourseVisibilityItem[];
+  sectors?: OrgSectorOption[];
   departments: OrgDepartmentOption[];
   jobTitles: OrgJobTitleOption[];
   leadershipTitles?: string[];
@@ -104,9 +118,11 @@ export const departmentTracksApi = {
     courseId: string,
     targetDepartmentIds: string[],
     targetJobTitleIds: string[],
-    targetLeadershipTitles: string[] = []
+    targetLeadershipTitles: string[] = [],
+    targetSectorIds: string[] = []
   ): Promise<{
     courseId: string;
+    targetSectorIds?: string[];
     targetDepartmentIds: string[];
     targetJobTitleIds: string[];
     targetLeadershipTitles?: string[];
@@ -116,21 +132,26 @@ export const departmentTracksApi = {
       `/api/admin/course-visibility/course/${encodeURIComponent(courseId)}`,
       {
         method: 'PUT',
-        body: JSON.stringify({ targetDepartmentIds, targetJobTitleIds, targetLeadershipTitles }),
+        body: JSON.stringify({
+          targetSectorIds,
+          targetDepartmentIds,
+          targetJobTitleIds,
+          targetLeadershipTitles,
+        }),
       }
     );
   },
 
   /**
-   * Updates assigned courses for a specific department, job title, or leadership title.
+   * Updates assigned courses for a specific sector, department, job title, or leadership title.
    */
   async updateScopeCourseVisibility(
-    scopeType: 'department' | 'job_title' | 'leadership',
+    scopeType: 'sector' | 'department' | 'job_title' | 'leadership',
     scopeId: string,
     courseIds: string[]
   ): Promise<{
     updated: boolean;
-    scopeType: 'department' | 'job_title' | 'leadership';
+    scopeType: 'sector' | 'department' | 'job_title' | 'leadership';
     scopeId: string;
     courseIds: string[];
     message?: string;

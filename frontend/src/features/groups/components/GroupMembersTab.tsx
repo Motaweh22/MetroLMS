@@ -490,10 +490,10 @@ export const GroupMembersTab: React.FC<GroupMembersTabProps> = ({
                         {/* Job & Department */}
                         <td className="px-4 py-3">
                           <div className="font-medium text-text">
-                            {member.jobTitle || 'فني تشغيل ميداني'}
+                            {member.jobTitle || 'غير محدد'}
                           </div>
                           <div className="text-[11px] text-text-muted mt-0.5">
-                            {member.department || 'قطاع التشغيل والصيانة'}
+                            {member.department || 'غير محدد'}
                           </div>
                         </td>
 

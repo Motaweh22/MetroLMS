@@ -237,9 +237,21 @@ export const UserDetailsPage: React.FC = () => {
                 )}
               </div>
               <div className="flex items-center gap-2 text-xs sm:text-sm text-text-muted flex-wrap">
-                <span className="font-semibold text-text">{user.jobTitle || 'غير محدد'}</span>
-                <span>•</span>
-                <span>{user.department || 'غير محدد'}</span>
+                {user.registrationType === 'external_training' ? (
+                  <Badge variant="info" size="sm">متدرب خارجي</Badge>
+                ) : (
+                  <>
+                    <span className="font-semibold text-text">{user.jobTitle || 'غير محدد'}</span>
+                    <span>•</span>
+                    <span>{user.department || 'غير محدد'}</span>
+                    {(user.sector || user.sectorNameAr) && (
+                      <>
+                        <span>•</span>
+                        <span>{user.sector || user.sectorNameAr}</span>
+                      </>
+                    )}
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -358,6 +370,14 @@ export const UserDetailsPage: React.FC = () => {
           <div>
             <span className="text-text-muted block text-[11px] mb-0.5">الموقف من التجنيد</span>
             <span className="font-medium text-text">{user.militaryServiceStatus || '—'}</span>
+          </div>
+          <div>
+            <span className="text-text-muted block text-[11px] mb-0.5">القطاع / نوع التسجيل</span>
+            <span className="font-medium text-text">
+              {user.registrationType === 'external_training'
+                ? 'متدرب خارجي'
+                : user.sector || user.sectorNameAr || '—'}
+            </span>
           </div>
           <div>
             <span className="text-text-muted block text-[11px] mb-0.5">خط المترو</span>

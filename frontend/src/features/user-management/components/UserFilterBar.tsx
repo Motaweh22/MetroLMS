@@ -15,6 +15,9 @@ export interface UserFilterBarProps {
   selectedDepartment: string | 'all';
   onDepartmentChange: (d: string | 'all') => void;
   availableDepartments: string[];
+  selectedSector?: string | 'all';
+  onSectorChange?: (s: string | 'all') => void;
+  availableSectors?: string[];
   onReset: () => void;
   hasActiveFilters: boolean;
 }
@@ -29,6 +32,9 @@ export const UserFilterBar: React.FC<UserFilterBarProps> = ({
   selectedDepartment,
   onDepartmentChange,
   availableDepartments,
+  selectedSector = 'all',
+  onSectorChange,
+  availableSectors = [],
   onReset,
   hasActiveFilters,
 }) => {
@@ -65,7 +71,7 @@ export const UserFilterBar: React.FC<UserFilterBarProps> = ({
       </div>
 
       {/* Filter Selects & Controls Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
+      <div className={`grid grid-cols-1 sm:grid-cols-2 ${onSectorChange ? 'lg:grid-cols-5' : 'lg:grid-cols-4'} gap-3 pt-1`}>
         {/* Role Filter */}
         <div>
           <label
@@ -115,13 +121,41 @@ export const UserFilterBar: React.FC<UserFilterBarProps> = ({
           />
         </div>
 
+        {/* Sector Filter */}
+        {onSectorChange && (
+          <div>
+            <label
+              htmlFor="user-sector-filter"
+              className="block text-xs font-semibold text-text-muted mb-1.5"
+            >
+              القطاع / نوع التسجيل
+            </label>
+            <StyledSelect
+              id="user-sector-filter"
+              dataTestId="sector-filter-select"
+              size="sm"
+              buttonClassName="bg-bg-alt/50"
+              value={selectedSector}
+              onChange={(val) => onSectorChange(val)}
+              options={[
+                { value: 'all', label: 'كافة القطاعات' },
+                { value: '__external__', label: 'متدرب خارجي' },
+                { value: '__unassigned__', label: 'بدون قطاع (غير محدد)' },
+                ...availableSectors
+                  .filter((s) => s !== 'متدرب خارجي')
+                  .map((sec) => ({ value: sec, label: sec })),
+              ]}
+            />
+          </div>
+        )}
+
         {/* Department Filter */}
         <div>
           <label
             htmlFor="user-dept-filter"
             className="block text-xs font-semibold text-text-muted mb-1.5"
           >
-            الإدارة / القطاع
+            الإدارة
           </label>
           <StyledSelect
             id="user-dept-filter"
@@ -131,8 +165,8 @@ export const UserFilterBar: React.FC<UserFilterBarProps> = ({
             value={selectedDepartment}
             onChange={(val) => onDepartmentChange(val)}
             options={[
-              { value: 'all', label: 'كافة الإدارات والقطاعات' },
-              { value: '__unassigned__', label: 'بدون قطاع (غير محدد)' },
+              { value: 'all', label: 'كافة الإدارات' },
+              { value: '__unassigned__', label: 'بدون إدارة (غير محدد)' },
               ...availableDepartments.map((dept) => ({ value: dept, label: dept })),
             ]}
           />

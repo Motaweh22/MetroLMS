@@ -9,6 +9,7 @@ import { StyledSelect } from '@/shared/ui/StyledSelect';
 import { useToast } from '@/shared/ui/Toast';
 
 export type OrganizationCatalogSlug =
+  | 'sectors'
   | 'departments'
   | 'job-titles'
   | 'leadership-titles'

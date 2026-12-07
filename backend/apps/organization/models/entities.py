@@ -7,12 +7,38 @@ from django.db.models import Q
 from shared.validators import validate_non_empty_text
 
 
+class Sector(models.Model):
+    """Admin-managed Organizational Sector or platform grouping ('يتبع العضو المنتدب')."""
+
+    id = models.BigAutoField(primary_key=True)
+    name_ar = models.CharField(max_length=150, unique=True)
+    name_en = models.CharField(max_length=150, null=True, blank=True)
+    is_official_sector = models.BooleanField(default=True, db_default=True)
+    is_active = models.BooleanField(default=True, db_default=True)
+    sort_order = models.IntegerField(default=0, db_default=0)
+
+    class Meta:
+        db_table = "organization_sector"
+
+    def __str__(self) -> str:
+        return self.name_ar
+
+
 class OrganizationalDepartment(models.Model):
     """Admin-managed Organizational Department catalog."""
 
     id = models.BigAutoField(primary_key=True)
     name_ar = models.CharField(max_length=150, unique=True)
     name_en = models.CharField(max_length=150, null=True, blank=True)
+    sector = models.ForeignKey(
+        Sector,
+        null=True,
+        blank=True,
+        on_delete=models.DO_NOTHING,
+        db_column="sector_id",
+        related_name="departments",
+    )
+    is_active = models.BooleanField(default=True, db_default=True)
 
     class Meta:
         db_table = "organization_organizationaldepartment"
@@ -35,6 +61,7 @@ class JobTitle(models.Model):
         db_column="department_id",
         related_name="job_titles",
     )
+    is_active = models.BooleanField(default=True, db_default=True)
 
     class Meta:
         db_table = "organization_jobtitle"
@@ -49,6 +76,7 @@ class MetroLine(models.Model):
     id = models.BigAutoField(primary_key=True)
     name_ar = models.CharField(max_length=100, unique=True)
     name_en = models.CharField(max_length=100, null=True, blank=True)
+    is_active = models.BooleanField(default=True, db_default=True)
 
     class Meta:
         db_table = "organization_metroline"
@@ -63,6 +91,7 @@ class LeadershipTitleCatalog(models.Model):
     id = models.BigAutoField(primary_key=True)
     name_ar = models.CharField(max_length=100, unique=True)
     name_en = models.CharField(max_length=100, null=True, blank=True)
+    is_active = models.BooleanField(default=True, db_default=True)
 
     class Meta:
         db_table = "organization_leadershiptitlecatalog"

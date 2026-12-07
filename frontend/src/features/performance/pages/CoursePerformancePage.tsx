@@ -50,6 +50,7 @@ export const CoursePerformancePage: React.FC = () => {
       (t.name || '').toLowerCase().includes(q) ||
       (t.jobTitle || '').toLowerCase().includes(q) ||
       (t.department || '').toLowerCase().includes(q) ||
+      ((t as { sector?: string }).sector || '').toLowerCase().includes(q) ||
       (t.phone || '').includes(q)
     );
   });
@@ -296,7 +297,9 @@ export const CoursePerformancePage: React.FC = () => {
                             <div>
                               <div className="font-bold text-text-heading">{trainee.name}</div>
                               <div className="text-[11px] text-text-muted">
-                                {trainee.jobTitle} • {trainee.department}
+                                {trainee.jobTitle}
+                                {(trainee as { sector?: string }).sector ? ` • ${(trainee as { sector?: string }).sector}` : ''}
+                                {trainee.department ? ` • ${trainee.department}` : ''}
                               </div>
                             </div>
                           </div>

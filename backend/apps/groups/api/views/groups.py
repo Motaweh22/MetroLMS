@@ -910,23 +910,28 @@ class AdminCandidateTraineesView(APIView):
         from apps.organization.models import UserJobTitle, UserOrganizationalDepartment
 
         dept_map: dict[int, str] = {}
+        sector_map: dict[int, str] = {}
         for link in (
             UserOrganizationalDepartment.objects.filter(user_id__in=user_ids)
-            .select_related("department")
+            .select_related("department", "department__sector")
             .order_by("id")
         ):
             if link.user_id not in dept_map and link.department is not None:
                 dept_map[link.user_id] = link.department.name_ar
+                if link.department.sector is not None:
+                    sector_map[link.user_id] = link.department.sector.name_ar
         job_map: dict[int, str] = {}
         for jlink in (
             UserJobTitle.objects.filter(user_id__in=user_ids)
-            .select_related("job_title", "department")
+            .select_related("job_title", "department", "department__sector")
             .order_by("id")
         ):
             if jlink.user_id not in job_map and jlink.job_title is not None:
                 job_map[jlink.user_id] = jlink.job_title.name_ar
             if jlink.user_id not in dept_map and jlink.department is not None:
                 dept_map[jlink.user_id] = jlink.department.name_ar
+                if jlink.department.sector is not None:
+                    sector_map[jlink.user_id] = jlink.department.sector.name_ar
 
         items = [
             {
@@ -936,8 +941,22 @@ class AdminCandidateTraineesView(APIView):
                 "email": u.email or "",
                 "role": "user",
                 "phone": u.phone_e164,
-                "department": dept_map.get(u.id, ""),
-                "jobTitle": job_map.get(u.id, "") or "متدرب",
+                "registrationType": getattr(u, "registration_type", "internal_employee") or "internal_employee",
+                "sector": (
+                    "متدرب خارجي"
+                    if getattr(u, "registration_type", "internal_employee") == "external_training"
+                    else sector_map.get(u.id, "")
+                ),
+                "department": (
+                    ""
+                    if getattr(u, "registration_type", "internal_employee") == "external_training"
+                    else dept_map.get(u.id, "")
+                ),
+                "jobTitle": (
+                    "متدرب خارجي"
+                    if getattr(u, "registration_type", "internal_employee") == "external_training"
+                    else (job_map.get(u.id, "") or "متدرب")
+                ),
                 "status": "active",
             }
             for u in users

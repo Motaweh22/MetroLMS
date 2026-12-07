@@ -9,6 +9,7 @@ from .entities import (
     MetroLine,
     MilitaryServiceStatusCatalog,
     OrganizationalDepartment,
+    Sector,
     UserJobTitle,
     UserOrganizationalDepartment,
 )
@@ -23,6 +24,7 @@ __all__ = [
     "MetroLine",
     "MilitaryServiceStatusCatalog",
     "OrganizationalDepartment",
+    "Sector",
     "UserJobTitle",
     "UserOrganizationalDepartment",
 ]

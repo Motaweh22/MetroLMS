@@ -58,6 +58,13 @@ describe('Organization Catalog Filters, Unassigned Department, and Dependency Re
     ];
 
     mockedApi.mockImplementation(async (endpoint: string, options?: RequestInit) => {
+      if (endpoint === '/api/admin/organization/sectors') {
+        return {
+          sectors: [
+            { id: 100, nameAr: 'قطاع التشغيل', isOfficialSector: true, isActive: true },
+          ],
+        };
+      }
       if (endpoint === '/api/admin/organization/departments') {
         return { departments };
       }
@@ -125,6 +132,8 @@ describe('Organization Catalog Filters, Unassigned Department, and Dependency Re
       </MemoryRouter>
     );
 
+    fireEvent.click(screen.getByTestId('org-tab-departments'));
+
     await waitFor(() => {
       expect(screen.getByTestId('org-item-1')).toBeInTheDocument();
       expect(screen.getByTestId('org-item-2')).toBeInTheDocument();
@@ -170,22 +179,25 @@ describe('Organization Catalog Filters, Unassigned Department, and Dependency Re
 
   it('supports creating and editing users with unassigned department and filtering them in directory', async () => {
     mockedApi.mockImplementation(async (endpoint: string) => {
-      if (endpoint === '/api/admin/organization/marital-statuses') {
+      if (endpoint.startsWith('/api/admin/organization/marital-statuses')) {
         return { maritalStatuses: [{ id: 1, code: 'single', nameAr: 'أعزب' }] };
       }
-      if (endpoint === '/api/admin/organization/military-statuses') {
+      if (endpoint.startsWith('/api/admin/organization/military-statuses')) {
         return { militaryStatuses: [{ id: 1, code: 'completed', nameAr: 'أنهى الخدمة' }] };
       }
-      if (endpoint === '/api/admin/organization/metro-lines') {
+      if (endpoint.startsWith('/api/admin/organization/metro-lines')) {
         return { metroLines: [{ id: 1, nameAr: 'الخط الأول' }] };
       }
-      if (endpoint === '/api/admin/organization/departments') {
-        return { departments: [{ id: 1, nameAr: 'قطاع التشغيل' }] };
+      if (endpoint.startsWith('/api/admin/organization/sectors')) {
+        return { sectors: [{ id: 100, nameAr: 'قطاع التشغيل', isOfficialSector: true, isActive: true }] };
       }
-      if (endpoint === '/api/admin/organization/job-titles') {
+      if (endpoint.startsWith('/api/admin/organization/departments')) {
+        return { departments: [{ id: 1, nameAr: 'قطاع التشغيل', sectorId: 100, isActive: true }] };
+      }
+      if (endpoint.startsWith('/api/admin/organization/job-titles')) {
         return { jobTitles: [{ id: 10, nameAr: 'مهندس تشغيل', departmentId: 1 }] };
       }
-      if (endpoint === '/api/admin/organization/leadership-titles') {
+      if (endpoint.startsWith('/api/admin/organization/leadership-titles')) {
         return { leadershipTitles: [] };
       }
       return {};
@@ -215,9 +227,9 @@ describe('Organization Catalog Filters, Unassigned Department, and Dependency Re
       expect(screen.getByTestId('add-user-dept-input')).toHaveTextContent('قطاع التشغيل');
     });
 
-    // Switch department to "بدون قطاع (غير محدد)"
+    // Switch department to "بدون إدارة (غير محدد)"
     fireEvent.click(screen.getByTestId('add-user-dept-input'));
-    fireEvent.click(screen.getByText('— بدون قطاع (غير محدد) —'));
+    fireEvent.click(screen.getByText('— بدون إدارة (غير محدد) —'));
 
     const jobInput = screen.getByTestId('add-user-job-input') as HTMLInputElement;
     expect(jobInput.disabled).toBe(true);
@@ -260,22 +272,25 @@ describe('Organization Catalog Filters, Unassigned Department, and Dependency Re
 
   it('allows unassigning department in EditUserModal and filtering unassigned users in UserManagementPage', async () => {
     mockedApi.mockImplementation(async (endpoint: string) => {
-      if (endpoint === '/api/admin/organization/marital-statuses') {
+      if (endpoint.startsWith('/api/admin/organization/marital-statuses')) {
         return { maritalStatuses: [{ id: 1, code: 'single', nameAr: 'أعزب' }] };
       }
-      if (endpoint === '/api/admin/organization/military-statuses') {
+      if (endpoint.startsWith('/api/admin/organization/military-statuses')) {
         return { militaryStatuses: [{ id: 1, code: 'completed', nameAr: 'أنهى الخدمة' }] };
       }
-      if (endpoint === '/api/admin/organization/metro-lines') {
+      if (endpoint.startsWith('/api/admin/organization/metro-lines')) {
         return { metroLines: [{ id: 1, nameAr: 'الخط الأول' }] };
       }
-      if (endpoint === '/api/admin/organization/departments') {
-        return { departments: [{ id: 1, nameAr: 'قطاع التشغيل' }] };
+      if (endpoint.startsWith('/api/admin/organization/sectors')) {
+        return { sectors: [{ id: 100, nameAr: 'قطاع التشغيل', isOfficialSector: true, isActive: true }] };
       }
-      if (endpoint === '/api/admin/organization/job-titles') {
+      if (endpoint.startsWith('/api/admin/organization/departments')) {
+        return { departments: [{ id: 1, nameAr: 'قطاع التشغيل', sectorId: 100, isActive: true }] };
+      }
+      if (endpoint.startsWith('/api/admin/organization/job-titles')) {
         return { jobTitles: [{ id: 10, nameAr: 'مهندس تشغيل', departmentId: 1 }] };
       }
-      if (endpoint === '/api/admin/organization/leadership-titles') {
+      if (endpoint.startsWith('/api/admin/organization/leadership-titles')) {
         return { leadershipTitles: [] };
       }
       return {};
@@ -288,6 +303,7 @@ describe('Organization Catalog Filters, Unassigned Department, and Dependency Re
       phone: '+201022223333',
       role: 'user',
       status: 'active',
+      sectorId: 100,
       department: 'قطاع التشغيل',
       jobTitle: 'مهندس تشغيل',
       nationalId: '29501010101234',
@@ -306,8 +322,11 @@ describe('Organization Catalog Filters, Unassigned Department, and Dependency Re
       </MemoryRouter>
     );
 
+    await waitFor(() => {
+      expect(screen.getByTestId('edit-user-dept-select')).not.toBeDisabled();
+    });
     fireEvent.click(screen.getByTestId('edit-user-dept-select'));
-    fireEvent.click(screen.getByText('— بدون قطاع (غير محدد) —'));
+    fireEvent.click(screen.getByText('— بدون إدارة (غير محدد) —'));
     fireEvent.click(screen.getByTestId('edit-user-submit-btn'));
 
     await waitFor(() => {
@@ -349,7 +368,7 @@ describe('Organization Catalog Filters, Unassigned Department, and Dependency Re
     });
 
     fireEvent.click(screen.getByTestId('dept-filter-select'));
-    fireEvent.click(screen.getByText('بدون قطاع (غير محدد)'));
+    fireEvent.click(screen.getByText('بدون إدارة (غير محدد)'));
 
     await waitFor(() => {
       expect(screen.getByText('سعيد محمود')).toBeInTheDocument();

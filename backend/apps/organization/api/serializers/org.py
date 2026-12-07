@@ -11,16 +11,18 @@ from apps.organization.models import (
     MetroLine,
     MilitaryServiceStatusCatalog,
     OrganizationalDepartment,
+    Sector,
 )
 from shared.validators import normalize_nfc_stripped
 
 
 class BilingualCatalogSerializer(serializers.Serializer):
-    """Shared serializer for OrganizationalDepartment, JobTitle, MetroLine."""
+    """Shared serializer for OrganizationalDepartment, JobTitle, MetroLine, LeadershipTitleCatalog."""
 
     id = serializers.IntegerField(read_only=True)
     nameAr = serializers.CharField(source="name_ar", max_length=150)
     nameEn = serializers.CharField(source="name_en", max_length=150, required=False, allow_null=True, allow_blank=True)
+    isActive = serializers.BooleanField(source="is_active", required=False, default=True)
 
     def validate_nameAr(self, value: str) -> str:
         norm = normalize_nfc_stripped(value)
@@ -35,9 +37,35 @@ class BilingualCatalogSerializer(serializers.Serializer):
         return norm or None
 
 
-class CodedCatalogSerializer(BilingualCatalogSerializer):
+class SectorCatalogSerializer(BilingualCatalogSerializer):
+    """Serializer for Sector (official company sectors & 'يتبع العضو المنتدب' grouping)."""
+
+    isOfficialSector = serializers.BooleanField(source="is_official_sector", required=False, default=True)
+    sortOrder = serializers.IntegerField(source="sort_order", required=False, default=0)
+
+
+class DepartmentCatalogSerializer(BilingualCatalogSerializer):
+    """Serializer for OrganizationalDepartment with Sector parent link."""
+
+    sectorId = serializers.IntegerField(source="sector_id", required=False, allow_null=True)
+    sectorNameAr = serializers.SerializerMethodField()
+    sectorIsOfficial = serializers.SerializerMethodField()
+
+    def get_sectorNameAr(self, obj) -> str | None:
+        sec = getattr(obj, "sector", None)
+        return sec.name_ar if sec is not None else None
+
+    def get_sectorIsOfficial(self, obj) -> bool | None:
+        sec = getattr(obj, "sector", None)
+        return bool(sec.is_official_sector) if sec is not None else None
+
+
+class CodedCatalogSerializer(serializers.Serializer):
     """Serializer for MaritalStatusCatalog & MilitaryServiceStatusCatalog."""
 
+    id = serializers.IntegerField(read_only=True)
+    nameAr = serializers.CharField(source="name_ar", max_length=150)
+    nameEn = serializers.CharField(source="name_en", max_length=150, required=False, allow_null=True, allow_blank=True)
     code = serializers.CharField(max_length=32)
 
 

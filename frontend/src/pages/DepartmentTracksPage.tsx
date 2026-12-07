@@ -12,10 +12,10 @@ import {
   type CourseVisibilityItem,
   type OrgDepartmentOption,
   type OrgJobTitleOption,
+  type OrgSectorOption,
 } from '@/features/permissions/services/departmentTracksApi';
-import { DEFAULT_LEADERSHIP_TITLES } from '@/core/user-management/types';
 
-type VisibilityViewMode = 'by_course' | 'by_department' | 'by_job_title' | 'by_leadership';
+type VisibilityViewMode = 'by_course' | 'by_sector' | 'by_department' | 'by_job_title' | 'by_leadership';
 
 export const DepartmentTracksPage: React.FC = () => {
   const { user } = useAuth();
@@ -26,25 +26,27 @@ export const DepartmentTracksPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   const [courses, setCourses] = useState<CourseVisibilityItem[]>([]);
+  const [sectors, setSectors] = useState<OrgSectorOption[]>([]);
   const [departments, setDepartments] = useState<OrgDepartmentOption[]>([]);
   const [jobTitles, setJobTitles] = useState<OrgJobTitleOption[]>([]);
-  const [leadershipTitles, setLeadershipTitles] = useState<string[]>([...DEFAULT_LEADERSHIP_TITLES]);
+  const [leadershipTitles, setLeadershipTitles] = useState<string[]>([]);
 
   const [viewMode, setViewMode] = useState<VisibilityViewMode>('by_course');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Modal 1: Edit visibility for a specific course
   const [editingCourse, setEditingCourse] = useState<CourseVisibilityItem | null>(null);
+  const [modalSectorIds, setModalSectorIds] = useState<string[]>([]);
   const [modalDeptIds, setModalDeptIds] = useState<string[]>([]);
   const [modalJobIds, setModalJobIds] = useState<string[]>([]);
   const [modalLeadershipTitles, setModalLeadershipTitles] = useState<string[]>([]);
   const [modalScopeSearch, setModalScopeSearch] = useState('');
-  const [modalActiveTab, setModalActiveTab] = useState<'departments' | 'job_titles' | 'leadership'>('departments');
+  const [modalActiveTab, setModalActiveTab] = useState<'sectors' | 'departments' | 'job_titles' | 'leadership'>('sectors');
   const [isSaving, setIsSaving] = useState(false);
 
-  // Modal 2: Edit courses for a specific department, job title, or leadership title
+  // Modal 2: Edit courses for a specific sector, department, job title, or leadership title
   const [editingScope, setEditingScope] = useState<{
-    type: 'department' | 'job_title' | 'leadership';
+    type: 'sector' | 'department' | 'job_title' | 'leadership';
     id: string;
     label: string;
   } | null>(null);
@@ -62,11 +64,10 @@ export const DepartmentTracksPage: React.FC = () => {
     try {
       const data = await departmentTracksApi.getCourseVisibilityCatalog();
       setCourses(data.courses || []);
+      setSectors(data.sectors || []);
       setDepartments(data.departments || []);
       setJobTitles(data.jobTitles || []);
-      if (data.leadershipTitles && data.leadershipTitles.length > 0) {
-        setLeadershipTitles(data.leadershipTitles);
-      }
+      setLeadershipTitles(data.leadershipTitles || []);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'تعذر تحميل إعدادات ظهور الكورسات.';
       setError(msg);
@@ -99,13 +100,24 @@ export const DepartmentTracksPage: React.FC = () => {
     return courses.filter((c) => (c.title || '').toLowerCase().includes(q));
   }, [courses, searchQuery]);
 
+  const filteredSectors = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return sectors;
+    return sectors.filter(
+      (s) =>
+        (s.nameAr || '').toLowerCase().includes(q) ||
+        (s.nameEn || '').toLowerCase().includes(q)
+    );
+  }, [sectors, searchQuery]);
+
   const filteredDepartments = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return departments;
     return departments.filter(
       (d) =>
         (d.nameAr || '').toLowerCase().includes(q) ||
-        (d.nameEn || '').toLowerCase().includes(q)
+        (d.nameEn || '').toLowerCase().includes(q) ||
+        (d.sectorNameAr || '').toLowerCase().includes(q)
     );
   }, [departments, searchQuery]);
 
@@ -123,11 +135,12 @@ export const DepartmentTracksPage: React.FC = () => {
   // Open Course Visibility Modal
   const handleOpenCourseModal = (course: CourseVisibilityItem) => {
     setEditingCourse(course);
+    setModalSectorIds([...(course.targetSectorIds || [])]);
     setModalDeptIds([...course.targetDepartmentIds]);
     setModalJobIds([...course.targetJobTitleIds]);
     setModalLeadershipTitles([...(course.targetLeadershipTitles || [])]);
     setModalScopeSearch('');
-    setModalActiveTab('departments');
+    setModalActiveTab('sectors');
   };
 
   const handleSaveCourseModal = async () => {
@@ -138,13 +151,15 @@ export const DepartmentTracksPage: React.FC = () => {
         editingCourse.id,
         modalDeptIds,
         modalJobIds,
-        modalLeadershipTitles
+        modalLeadershipTitles,
+        modalSectorIds
       );
       setCourses((prev) =>
         prev.map((c) =>
           c.id === editingCourse.id
             ? {
                 ...c,
+                targetSectorIds: res.targetSectorIds || modalSectorIds,
                 targetDepartmentIds: res.targetDepartmentIds,
                 targetJobTitleIds: res.targetJobTitleIds,
                 targetLeadershipTitles: res.targetLeadershipTitles || modalLeadershipTitles,
@@ -161,19 +176,21 @@ export const DepartmentTracksPage: React.FC = () => {
     }
   };
 
-  // Open Scope Courses Modal (by Department, Job Title, or Leadership Title)
+  // Open Scope Courses Modal (by Sector, Department, Job Title, or Leadership Title)
   const handleOpenScopeModal = (
-    type: 'department' | 'job_title' | 'leadership',
+    type: 'sector' | 'department' | 'job_title' | 'leadership',
     id: string,
     label: string
   ) => {
     const assigned = courses
       .filter((c) =>
-        type === 'department'
-          ? c.targetDepartmentIds.includes(id)
-          : type === 'job_title'
-            ? c.targetJobTitleIds.includes(id)
-            : (c.targetLeadershipTitles || []).includes(id)
+        type === 'sector'
+          ? (c.targetSectorIds || []).includes(id)
+          : type === 'department'
+            ? c.targetDepartmentIds.includes(id)
+            : type === 'job_title'
+              ? c.targetJobTitleIds.includes(id)
+              : (c.targetLeadershipTitles || []).includes(id)
       )
       .map((c) => c.id);
     setEditingScope({ type, id, label });
@@ -193,6 +210,14 @@ export const DepartmentTracksPage: React.FC = () => {
       const selectedSet = new Set(res.courseIds);
       setCourses((prev) =>
         prev.map((c) => {
+          if (editingScope.type === 'sector') {
+            const currentSectors = c.targetSectorIds || [];
+            const without = currentSectors.filter((x) => x !== editingScope.id);
+            return {
+              ...c,
+              targetSectorIds: selectedSet.has(c.id) ? [...without, editingScope.id] : without,
+            };
+          }
           if (editingScope.type === 'department') {
             const without = c.targetDepartmentIds.filter((x) => x !== editingScope.id);
             return {
@@ -304,6 +329,11 @@ export const DepartmentTracksPage: React.FC = () => {
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           {[
             { id: 'by_course', label: `حسب الكورس (${courses.length})`, icon: 'courses' as const },
+            {
+              id: 'by_sector',
+              label: `حسب القطاع (${sectors.length})`,
+              icon: 'layers' as const,
+            },
             {
               id: 'by_department',
               label: `حسب الإدارة (${departments.length})`,
@@ -465,6 +495,82 @@ export const DepartmentTracksPage: React.FC = () => {
             </table>
           </div>
         </div>
+      ) : viewMode === 'by_sector' ? (
+        <div className="bg-surface border border-border rounded-2xl overflow-hidden shadow-xs">
+          <div className="overflow-x-auto">
+            <table className="w-full text-right border-collapse text-xs sm:text-sm" data-testid="visibility-by-sector-table">
+              <thead className="bg-bg-alt/60 border-b border-border text-xs text-text-muted font-bold">
+                <tr>
+                  <th className="py-3.5 px-4">القطاع / المجموعة التنظيمية</th>
+                  <th className="py-3.5 px-3">الكورسات المخصصة لهذا القطاع</th>
+                  <th className="py-3.5 px-4 text-center">الإجراء</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/70">
+                {filteredSectors.length === 0 ? (
+                  <tr>
+                    <td colSpan={3} className="py-10 text-center text-text-muted text-xs">
+                      لا توجد قطاعات مطابقة للبحث.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredSectors.map((sec) => {
+                    const assignedCourses = courses.filter((c) =>
+                      (c.targetSectorIds || []).includes(sec.id)
+                    );
+                    return (
+                      <tr key={sec.id} className="hover:bg-bg/40 transition-colors">
+                        <td className="py-3.5 px-4 font-bold text-text-heading">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span>{sec.nameAr}</span>
+                            {sec.isOfficialSector === false && (
+                              <Badge variant="warning" size="sm">مجموعة تنظيمية</Badge>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-3">
+                          {assignedCourses.length === 0 ? (
+                            <span className="text-xs text-text-muted">
+                              لا توجد كورسات مخصصة على مستوى القطاع
+                            </span>
+                          ) : (
+                            <div className="flex flex-wrap gap-1.5">
+                              <Badge variant="success" size="sm">
+                                {assignedCourses.length} كورس مخصص
+                              </Badge>
+                              {assignedCourses.slice(0, 4).map((c) => (
+                                <Badge key={c.id} variant="neutral" size="sm">
+                                  {c.title}
+                                </Badge>
+                              ))}
+                              {assignedCourses.length > 4 && (
+                                <Badge variant="neutral" size="sm">
+                                  +{assignedCourses.length - 4} أخرى
+                                </Badge>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            leftIcon="edit"
+                            onClick={() => handleOpenScopeModal('sector', sec.id, sec.nameAr)}
+                            data-testid={`edit-sector-courses-btn-${sec.id}`}
+                          >
+                            تعديل كورسات القطاع
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
       ) : viewMode === 'by_department' ? (
         <div className="bg-surface border border-border rounded-2xl overflow-hidden shadow-xs">
           <div className="overflow-x-auto">
@@ -490,7 +596,14 @@ export const DepartmentTracksPage: React.FC = () => {
                     );
                     return (
                       <tr key={dept.id} className="hover:bg-bg/40 transition-colors">
-                        <td className="py-3.5 px-4 font-bold text-text-heading">{dept.nameAr}</td>
+                        <td className="py-3.5 px-4 font-bold text-text-heading">
+                          <div>{dept.nameAr}</div>
+                          {dept.sectorNameAr && (
+                            <div className="text-[11px] font-normal text-text-muted mt-0.5">
+                              {dept.sectorNameAr}
+                            </div>
+                          )}
+                        </td>
                         <td className="py-3.5 px-3">
                           {assignedCourses.length === 0 ? (
                             <span className="text-xs text-text-muted">
@@ -687,6 +800,11 @@ export const DepartmentTracksPage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2 border-b border-border pb-3">
             {[
               {
+                id: 'sectors' as const,
+                label: 'القطاعات المستهدفة',
+                count: modalSectorIds.length,
+              },
+              {
                 id: 'departments' as const,
                 label: 'الإدارات المستهدفة',
                 count: modalDeptIds.length,
@@ -737,7 +855,9 @@ export const DepartmentTracksPage: React.FC = () => {
                 value={modalScopeSearch}
                 onChange={(e) => setModalScopeSearch(e.target.value)}
                 placeholder={
-                  modalActiveTab === 'departments'
+                  modalActiveTab === 'sectors'
+                    ? 'بحث باسم القطاع...'
+                    : modalActiveTab === 'departments'
                     ? 'بحث باسم الإدارة...'
                     : modalActiveTab === 'job_titles'
                       ? 'بحث بالمسمى الوظيفي أو الإدارة...'
@@ -752,7 +872,8 @@ export const DepartmentTracksPage: React.FC = () => {
               />
             </div>
 
-            {((modalActiveTab === 'departments' && modalDeptIds.length > 0) ||
+            {((modalActiveTab === 'sectors' && modalSectorIds.length > 0) ||
+              (modalActiveTab === 'departments' && modalDeptIds.length > 0) ||
               (modalActiveTab === 'job_titles' && modalJobIds.length > 0) ||
               (modalActiveTab === 'leadership' && modalLeadershipTitles.length > 0)) && (
               <Button
@@ -760,7 +881,8 @@ export const DepartmentTracksPage: React.FC = () => {
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  if (modalActiveTab === 'departments') setModalDeptIds([]);
+                  if (modalActiveTab === 'sectors') setModalSectorIds([]);
+                  else if (modalActiveTab === 'departments') setModalDeptIds([]);
                   else if (modalActiveTab === 'job_titles') setModalJobIds([]);
                   else setModalLeadershipTitles([]);
                 }}
@@ -773,6 +895,42 @@ export const DepartmentTracksPage: React.FC = () => {
 
           {/* Spacious 3-Column Selectable Cards (no nested scrollbar) */}
           <div>
+            {modalActiveTab === 'sectors' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {sectors
+                  .filter(
+                    (s) =>
+                      !modalScopeSearch.trim() ||
+                      (s.nameAr || '').toLowerCase().includes(modalScopeSearch.toLowerCase()) ||
+                      (s.nameEn || '').toLowerCase().includes(modalScopeSearch.toLowerCase())
+                  )
+                  .map((sec) => {
+                    const checked = modalSectorIds.includes(sec.id);
+                    return (
+                      <label
+                        key={sec.id}
+                        className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer text-xs transition-all ${
+                          checked
+                            ? 'border-primary bg-primary/5 text-text-heading font-semibold'
+                            : 'border-border bg-bg/30 hover:bg-surface text-text'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => setModalSectorIds((prev) => toggleId(prev, sec.id))}
+                          className="h-4 w-4 rounded border-border accent-primary-dark shrink-0"
+                        />
+                        <span className="leading-snug">
+                          {sec.nameAr}
+                          {sec.isOfficialSector === false ? ' (مجموعة تنظيمية)' : ''}
+                        </span>
+                      </label>
+                    );
+                  })}
+              </div>
+            )}
+
             {modalActiveTab === 'departments' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                 {departments

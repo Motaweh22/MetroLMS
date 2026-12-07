@@ -217,7 +217,18 @@ export const ProfilePage: React.FC = () => {
 
                 <div className="bg-surface-alt/50 p-3.5 rounded-xl border border-border/60">
                   <span className="text-xs text-text-muted font-medium block mb-1">
-                    القطاع / الإدارة التابع لها
+                    القطاع / نوع التسجيل
+                  </span>
+                  <span className="text-sm font-semibold text-text-heading">
+                    {(profileData.user as { registrationType?: string; sector?: string }).registrationType === 'external_training'
+                      ? 'متدرب خارجي'
+                      : (profileData.user as { sector?: string }).sector || 'غير مسجل'}
+                  </span>
+                </div>
+
+                <div className="bg-surface-alt/50 p-3.5 rounded-xl border border-border/60">
+                  <span className="text-xs text-text-muted font-medium block mb-1">
+                    الإدارة التابع لها
                   </span>
                   <span className="text-sm font-semibold text-text-heading">
                     {profileData.user.department || 'غير مسجل'}

@@ -94,6 +94,9 @@ export function mergeManagedUserUpdate(
     email: incoming.email ?? existing.email,
     jobTitle: incoming.jobTitle ?? existing.jobTitle,
     department: incoming.department ?? existing.department,
+    sector: incoming.sector ?? existing.sector,
+    sectorId: incoming.sectorId ?? existing.sectorId,
+    registrationType: incoming.registrationType ?? existing.registrationType,
     role: incoming.role ?? existing.role,
     status: normalizedStatus,
     initials: incoming.initials ?? existing.initials,
@@ -126,12 +129,24 @@ export interface ManagedUserDTO {
   email: string;
   /** Contact phone number (where available from HR/legacy fixtures) */
   phone?: string;
+  /** Registration type: internal employee vs external training */
+  registrationType?: 'internal_employee' | 'external_training';
+  /** Sector info */
+  sectorId?: number | null;
+  sector?: string;
+  sectorNameAr?: string;
+  sectorIsOfficial?: boolean | null;
+  sectorIsActive?: boolean;
   /** Job title / position */
+  jobTitleId?: number | null;
   jobTitle: string;
+  jobTitleIsActive?: boolean;
   /** Optional leadership / supervisory title */
   leadershipTitle?: string;
   /** Organizational unit / department */
+  departmentId?: number | null;
   department: string;
+  departmentIsActive?: boolean;
   /** Canonical HR / Employee fields */
   gender?: UserGender;
   genderLabel?: string;
@@ -145,6 +160,7 @@ export interface ManagedUserDTO {
   maritalStatus?: string;
   militaryServiceStatusId?: number | string;
   militaryServiceStatus?: string;
+  metroLineId?: number | string | null;
   metroLine?: string;
   /** Core application role */
   role: UserRole;
@@ -170,6 +186,10 @@ export interface CreateUserRequestDTO {
   employeeNumber?: string;
   email?: string;
   phone?: string;
+  registrationType?: 'internal_employee' | 'external_training';
+  sectorId?: number | string | null;
+  departmentId?: number | string | null;
+  jobTitleId?: number | string | null;
   jobTitle: string;
   leadershipTitle?: string;
   department: string;
@@ -187,7 +207,7 @@ export interface CreateUserRequestDTO {
   educationalQualification?: string;
   maritalStatusId?: number | string;
   militaryServiceStatusId?: number | string;
-  metroLineId?: number | string;
+  metroLineId?: number | string | null;
 }
 
 /**
@@ -217,6 +237,10 @@ export interface UserFilterParams {
   status?: UserStatus | 'all';
   /** Department filter: all or exact department name */
   department?: string | 'all';
+  /** Sector filter: all or exact sector name */
+  sector?: string | 'all';
+  /** Registration type filter */
+  registrationType?: 'all' | 'internal_employee' | 'external_training';
 }
 
 /**
@@ -238,46 +262,6 @@ export const USER_STATUS_LABELS_AR: Record<UserStatus, string> = {
   active: 'نشط',
   suspended: 'موقوف',
 };
-
-/**
- * Standard Cairo Metro organizational departments
- */
-export const METRO_DEPARTMENTS: string[] = [
-  'الإدارة العامة للتشغيل والتحكم المركزي',
-  'مركز تدريب وإعداد القادة بمترو القاهرة',
-  'إدارة تكنولوجيا المعلومات',
-  'إدارة التدريب',
-  'قطاع التشغيل',
-  'قطاع صيانة الوحدات المتحركة — الخط الأول',
-  'قطاع الصيانة',
-  'قطاع خدمة العملاء',
-  'قطاع الصيانة الكهربائية',
-  'قطاع الإشارات والاتصالات',
-  'قطاع الأمن',
-  'قطاع الصيانة الميكانيكية',
-  'الإدارة العامة',
-];
-
-/**
- * Standard Cairo Metro positions & job titles
- */
-export const METRO_JOB_TITLES: string[] = [
-  'مدير عام أنظمة التشغيل',
-  'كبير مدربي الإشارات والتحكم الآلي',
-  'مدير النظام',
-  'مهندس تدريب أول',
-  'مهندس تشغيل',
-  'فني صيانة قطارات أول',
-  'فني صيانة',
-  'سائق قطار',
-  'مشرف محطة',
-  'موظف خدمة عملاء',
-  'مهندس كهرباء',
-  'فني إشارات',
-  'مشرف أمن',
-  'مهندس ميكانيكا',
-  'موظف إداري',
-];
 
 /**
  * Metric summary card data for a user's transcript (Phase 3)
@@ -350,13 +334,4 @@ export interface UserTranscriptDTO {
   courses: UserTranscriptCourseItem[];
   certificates?: CertificateRecord[];
 }
-
-export const DEFAULT_LEADERSHIP_TITLES: readonly string[] = [
-  'رئيس قطاع / رئيس إدارة مركزية',
-  'مدير عام',
-  'مدير إدارة',
-  'رئيس قسم / رئيس وحدة',
-  'مشرف / رئيس وردية',
-  'قائد فريق / منسق',
-];
 

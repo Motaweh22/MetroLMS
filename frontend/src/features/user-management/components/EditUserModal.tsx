@@ -6,7 +6,6 @@ import { Alert } from '@/shared/ui/Alert';
 import { Icon } from '@/shared/ui/Icon';
 import { useToast } from '@/shared/ui/Toast';
 import {
-  DEFAULT_LEADERSHIP_TITLES,
   formatMaritalStatusByGender,
   detectGenderFromNationalId,
   type CreateUserRequestDTO,
@@ -33,8 +32,13 @@ interface CatalogItem {
   nameAr?: string;
   label?: string;
   code?: string;
+  sectorId?: number | null;
+  isOfficialSector?: boolean;
+  isActive?: boolean;
   departmentId?: number | null;
 }
+
+const EXTERNAL_SECTOR_VALUE = '__external_training__';
 
 export interface EditUserModalProps {
   isOpen: boolean;
@@ -66,6 +70,7 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
   const [militaryServiceStatusId, setMilitaryServiceStatusId] = useState('');
   const [metroLineId, setMetroLineId] = useState('');
   const [employeeNumber, setEmployeeNumber] = useState('');
+  const [sectorKey, setSectorKey] = useState('');
   const [department, setDepartment] = useState('');
   const [jobTitle, setJobTitle] = useState('');
   const [leadershipTitle, setLeadershipTitle] = useState('');
@@ -78,9 +83,10 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
   const [maritalStatuses, setMaritalStatuses] = useState<CatalogItem[]>([]);
   const [militaryStatuses, setMilitaryStatuses] = useState<CatalogItem[]>([]);
   const [metroLines, setMetroLines] = useState<CatalogItem[]>([]);
+  const [sectorRecords, setSectorRecords] = useState<CatalogItem[]>([]);
   const [departmentRecords, setDepartmentRecords] = useState<CatalogItem[]>([]);
   const [jobTitleRecords, setJobTitleRecords] = useState<CatalogItem[]>([]);
-  const [leadershipTitleOptions, setLeadershipTitleOptions] = useState<string[]>([...DEFAULT_LEADERSHIP_TITLES]);
+  const [leadershipTitleOptions, setLeadershipTitleOptions] = useState<string[]>([]);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -118,9 +124,17 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
     setAddress(user.address || '');
     setEducationalQualification(user.educationalQualification || '');
     setEmployeeNumber(user.employeeNumber || '');
-    setDepartment(user.department || '');
-    setJobTitle(user.jobTitle || '');
-    setLeadershipTitle(user.leadershipTitle || '');
+    const initialExternal = user.registrationType === 'external_training';
+    setSectorKey(
+      initialExternal
+        ? EXTERNAL_SECTOR_VALUE
+        : user.sectorId != null
+        ? String(user.sectorId)
+        : ''
+    );
+    setDepartment(initialExternal ? '' : user.department || '');
+    setJobTitle(initialExternal ? '' : user.jobTitle || '');
+    setLeadershipTitle(initialExternal ? '' : user.leadershipTitle || '');
     setAppointmentDate(user.appointmentDate || '');
     setServiceEndDate(user.serviceEndDate || '');
     setNewPassword('');
@@ -132,28 +146,39 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
       apiClient<{ maritalStatuses?: CatalogItem[] }>('/api/admin/organization/marital-statuses'),
       apiClient<{ militaryStatuses?: CatalogItem[] }>('/api/admin/organization/military-statuses'),
       apiClient<{ metroLines?: CatalogItem[] }>('/api/admin/organization/metro-lines'),
+      apiClient<{ sectors?: CatalogItem[] }>('/api/admin/organization/sectors'),
       apiClient<{ departments?: CatalogItem[] }>('/api/admin/organization/departments'),
       apiClient<{ jobTitles?: CatalogItem[] }>('/api/admin/organization/job-titles'),
       apiClient<{ leadershipTitles?: CatalogItem[] }>('/api/admin/organization/leadership-titles'),
-    ]).then(([maritalRes, militaryRes, lineRes, deptRes, jobRes, leadershipRes]) => {
+    ]).then(([maritalRes, militaryRes, lineRes, sectorRes, deptRes, jobRes, leadershipRes]) => {
       if (!active) return;
       const mList = maritalRes.status === 'fulfilled' ? maritalRes.value.maritalStatuses || [] : [];
       const milList = militaryRes.status === 'fulfilled' ? militaryRes.value.militaryStatuses || [] : [];
       const lList = lineRes.status === 'fulfilled' ? lineRes.value.metroLines || [] : [];
+      const sList = sectorRes.status === 'fulfilled' ? sectorRes.value.sectors || [] : [];
       const dList = deptRes.status === 'fulfilled' ? deptRes.value.departments || [] : [];
       const jList = jobRes.status === 'fulfilled' ? jobRes.value.jobTitles || [] : [];
       const ltRecords =
         leadershipRes.status === 'fulfilled' ? leadershipRes.value.leadershipTitles || [] : [];
-      const ltNames = ltRecords.map((lt) => lt.nameAr || lt.name || '').filter(Boolean);
-      if (ltNames.length > 0) {
-        setLeadershipTitleOptions(ltNames);
-      }
+      const ltNames = ltRecords
+        .filter((lt) => lt.isActive !== false || (lt.nameAr || lt.name || '') === user.leadershipTitle)
+        .map((lt) => lt.nameAr || lt.name || '')
+        .filter(Boolean);
+      setLeadershipTitleOptions(ltNames);
 
       setMaritalStatuses(mList);
       setMilitaryStatuses(milList);
       setMetroLines(lList);
+      setSectorRecords(sList);
       setDepartmentRecords(dList);
       setJobTitleRecords(jList);
+
+      if (!initialExternal && user.sectorId == null && user.department) {
+        const matchedDept = dList.find((d) => (d.nameAr || d.name || '') === user.department);
+        if (matchedDept?.sectorId != null) {
+          setSectorKey(String(matchedDept.sectorId));
+        }
+      }
 
       const matchedMarital =
         (user.maritalStatusId != null
@@ -190,21 +215,52 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
     };
   }, [isOpen, user]);
 
+  const isExternalTraining = sectorKey === EXTERNAL_SECTOR_VALUE;
+
+  const visibleSectorOptions = useMemo(() => {
+    return sectorRecords
+      .filter((s) => s.isActive !== false || String(s.id) === sectorKey)
+      .map((s) => ({
+        value: String(s.id),
+        label: `${s.nameAr || s.name || s.id}${s.isOfficialSector === false ? ' (مجموعة تنظيمية)' : ''}${
+          s.isActive === false ? ' (غير نشط)' : ''
+        }`,
+      }));
+  }, [sectorRecords, sectorKey]);
+
+  const departmentsForSelectedSector = useMemo(() => {
+    if (isExternalTraining || !sectorKey) return [];
+    return departmentRecords.filter(
+      (d) =>
+        String(d.sectorId ?? '') === sectorKey &&
+        (d.isActive !== false || (d.nameAr || d.name || '') === department)
+    );
+  }, [departmentRecords, sectorKey, isExternalTraining, department]);
+
   const departmentOptions = useMemo(() => {
-    const apiDepts = departmentRecords.map((d) => d.nameAr || d.name || '').filter(Boolean);
-    if (department && !apiDepts.includes(department)) return [department, ...apiDepts];
+    const apiDepts = departmentsForSelectedSector.map((d) => ({
+      value: d.nameAr || d.name || '',
+      label: `${d.nameAr || d.name || ''}${d.isActive === false ? ' (غير نشط)' : ''}`,
+    })).filter((x) => Boolean(x.value));
+    if (!isExternalTraining && department && !apiDepts.some((x) => x.value === department)) {
+      return [{ value: department, label: `${department}${user?.departmentIsActive === false ? ' (غير نشط)' : ''}` }, ...apiDepts];
+    }
     return apiDepts;
-  }, [departmentRecords, department]);
+  }, [departmentsForSelectedSector, department, isExternalTraining, user?.departmentIsActive]);
 
   const jobTitleOptionsForDept = useMemo(() => {
-    if (jobTitleRecords.length === 0) return [];
-    const matchedDept = departmentRecords.find((d) => (d.nameAr || d.name || '') === department);
-    if (!matchedDept) return jobTitleRecords.map((j) => j.nameAr || j.name || '').filter(Boolean);
+    if (isExternalTraining || jobTitleRecords.length === 0) return [];
+    const matchedDept = departmentsForSelectedSector.find((d) => (d.nameAr || d.name || '') === department);
+    if (!matchedDept) return [];
     return jobTitleRecords
-      .filter((j) => j.departmentId == null || String(j.departmentId) === String(matchedDept.id))
+      .filter(
+        (j) =>
+          (j.departmentId == null || String(j.departmentId) === String(matchedDept.id)) &&
+          (j.isActive !== false || (j.nameAr || j.name || '') === jobTitle)
+      )
       .map((j) => j.nameAr || j.name || '')
       .filter(Boolean);
-  }, [jobTitleRecords, departmentRecords, department]);
+  }, [jobTitleRecords, departmentsForSelectedSector, department, isExternalTraining, jobTitle]);
 
   const filteredJobTitles = useMemo(() => {
     const query = jobTitle.trim();
@@ -267,6 +323,17 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
 
     setIsSubmitting(true);
     try {
+      const matchedDeptObj = !isExternalTraining
+        ? departmentsForSelectedSector.find((d) => (d.nameAr || d.name || '') === department.trim())
+        : undefined;
+      const matchedJobObj = !isExternalTraining
+        ? jobTitleRecords.find(
+            (j) =>
+              (j.nameAr || j.name || '') === jobTitle.trim() &&
+              (j.departmentId == null || (matchedDeptObj && String(j.departmentId) === String(matchedDeptObj.id)))
+          )
+        : undefined;
+
       const payload: Record<string, unknown> = {
         name: name.trim(),
         nameEn: nameEn.trim(),
@@ -279,11 +346,15 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
         educationalQualification: educationalQualification.trim(),
         maritalStatusId: maritalStatusId || undefined,
         militaryServiceStatusId: militaryServiceStatusId || undefined,
-        metroLineId: metroLineId || undefined,
+        registrationType: isExternalTraining ? 'external_training' : 'internal_employee',
+        sectorId: !isExternalTraining && sectorKey ? Number(sectorKey) : null,
+        departmentId: matchedDeptObj ? Number(matchedDeptObj.id) : null,
+        jobTitleId: matchedJobObj ? Number(matchedJobObj.id) : null,
+        metroLineId: isExternalTraining ? null : metroLineId || undefined,
         employeeNumber: employeeNumber.trim(),
-        department: department.trim(),
-        jobTitle: jobTitle.trim(),
-        leadershipTitle: leadershipTitle.trim(),
+        department: isExternalTraining ? '' : department.trim(),
+        jobTitle: isExternalTraining ? '' : jobTitle.trim(),
+        leadershipTitle: isExternalTraining ? '' : leadershipTitle.trim(),
         appointmentDate,
         serviceEndDate: serviceEndDate || null,
       };
@@ -478,45 +549,101 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="edit-user-dept" className="text-xs font-semibold text-text">
-              القطاع / الإدارة
+            <label htmlFor="edit-user-sector" className="text-xs font-semibold text-text">
+              القطاع / نوع التسجيل
             </label>
             <StyledSelect
-              id="edit-user-dept"
-              dataTestId="edit-user-dept-select"
+              id="edit-user-sector"
+              dataTestId="edit-user-sector-select"
               disabled={isSubmitting}
-              value={department}
-              onChange={(nextDept) => {
-                setDepartment(nextDept);
-                if (!nextDept) {
+              value={sectorKey}
+              onChange={(nextSectorKey) => {
+                setSectorKey(nextSectorKey);
+                setIsJobDropdownOpen(false);
+                if (nextSectorKey === EXTERNAL_SECTOR_VALUE) {
+                  setDepartment('');
                   setJobTitle('');
-                  setIsJobDropdownOpen(false);
+                  setLeadershipTitle('');
+                  setMetroLineId('');
                   return;
                 }
-                const matched = departmentRecords.find((d) => (d.nameAr || d.name || '') === nextDept);
-                if (matched && jobTitleRecords.length > 0) {
-                  const scoped = jobTitleRecords
-                    .filter((j) => j.departmentId == null || String(j.departmentId) === String(matched.id))
-                    .map((j) => j.nameAr || j.name || '')
-                    .filter(Boolean);
-                  if (scoped.length > 0 && !scoped.includes(jobTitle)) {
-                    setJobTitle(scoped[0]);
-                  } else if (scoped.length === 0) {
-                    setJobTitle('');
-                  }
+                const scopedDepts = departmentRecords.filter(
+                  (d) => String(d.sectorId ?? '') === nextSectorKey && d.isActive !== false
+                );
+                const firstDept = scopedDepts[0] ? scopedDepts[0].nameAr || scopedDepts[0].name || '' : '';
+                const firstDeptId = scopedDepts[0]?.id;
+                const scopedJobs = firstDeptId
+                  ? jobTitleRecords
+                      .filter(
+                        (j) =>
+                          j.isActive !== false &&
+                          (j.departmentId == null || String(j.departmentId) === String(firstDeptId))
+                      )
+                      .map((j) => j.nameAr || j.name || '')
+                      .filter(Boolean)
+                  : [];
+                setDepartment(firstDept);
+                setJobTitle(scopedJobs[0] || '');
+                if (!metroLineId && metroLines[0]) {
+                  setMetroLineId(String(metroLines[0].id));
                 }
               }}
-              placeholder="— بدون قطاع (غير محدد) —"
-              emptyMessage="لا توجد إدارات مسجلة"
+              placeholder="— اختر القطاع أو متدرب خارجي —"
+              emptyMessage="لا توجد قطاعات مسجلة"
               options={[
-                { value: '', label: '— بدون قطاع (غير محدد) —' },
-                ...departmentOptions.map((d) => ({
-                  value: d,
-                  label: d,
-                })),
+                ...visibleSectorOptions,
+                { value: EXTERNAL_SECTOR_VALUE, label: 'متدرب خارجي (تسجيل خارج الهيكل)' },
               ]}
             />
           </div>
+
+          {isExternalTraining ? (
+            <div className="sm:col-span-2 p-3 rounded-lg bg-info/10 border border-info/30 text-xs text-text-heading" data-testid="edit-user-external-notice">
+              <strong>متدرب خارجي:</strong> لا يرتبط بإدارة أو مسمى وظيفي داخلي أو خط مترو.
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="edit-user-dept" className="text-xs font-semibold text-text">
+                الإدارة
+              </label>
+              <StyledSelect
+                id="edit-user-dept"
+                dataTestId="edit-user-dept-select"
+                disabled={isSubmitting || !sectorKey}
+                value={department}
+                onChange={(nextDept) => {
+                  setDepartment(nextDept);
+                  if (!nextDept) {
+                    setJobTitle('');
+                    setIsJobDropdownOpen(false);
+                    return;
+                  }
+                  const matched = departmentsForSelectedSector.find((d) => (d.nameAr || d.name || '') === nextDept);
+                  if (matched && jobTitleRecords.length > 0) {
+                    const scoped = jobTitleRecords
+                      .filter(
+                        (j) =>
+                          j.isActive !== false &&
+                          (j.departmentId == null || String(j.departmentId) === String(matched.id))
+                      )
+                      .map((j) => j.nameAr || j.name || '')
+                      .filter(Boolean);
+                    if (scoped.length > 0 && !scoped.includes(jobTitle)) {
+                      setJobTitle(scoped[0]);
+                    } else if (scoped.length === 0) {
+                      setJobTitle('');
+                    }
+                  }
+                }}
+                placeholder={sectorKey ? '— بدون إدارة (غير محدد) —' : 'اختر القطاع أولاً'}
+                emptyMessage="لا توجد إدارات تابعة لهذا القطاع"
+                options={[
+                  { value: '', label: '— بدون إدارة (غير محدد) —' },
+                  ...departmentOptions,
+                ]}
+              />
+            </div>
+          )}
 
           <div className="flex flex-col gap-1.5">
             <label htmlFor="edit-user-employee-number" className="text-xs font-semibold text-text">
@@ -536,6 +663,8 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
             />
           </div>
 
+          {!isExternalTraining && (
+          <>
           <div className="flex flex-col gap-1.5 relative" ref={jobDropdownRef}>
             <label htmlFor="edit-user-job" className="text-xs font-semibold text-text">
               المسمى الوظيفي{' '}
@@ -639,12 +768,16 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
               onChange={(val) => setMetroLineId(val)}
               placeholder="اختر خط المترو"
               emptyMessage="لا توجد خطوط مترو مسجلة"
-              options={metroLines.map((l) => ({
-                value: String(l.id),
-                label: l.nameAr || l.name || String(l.id),
-              }))}
+              options={metroLines
+                .filter((l) => l.isActive !== false || String(l.id) === metroLineId)
+                .map((l) => ({
+                  value: String(l.id),
+                  label: `${l.nameAr || l.name || String(l.id)}${l.isActive === false ? ' (غير نشط)' : ''}`,
+                }))}
             />
           </div>
+          </>
+          )}
 
           <div className="flex flex-col gap-1.5">
             <label htmlFor="edit-user-military" className="text-xs font-semibold text-text">

@@ -14,6 +14,7 @@ from apps.organization.models import (
     LeadershipTitleCatalog,
     MetroLine,
     OrganizationalDepartment,
+    Sector,
     UserJobTitle,
     UserOrganizationalDepartment,
 )
@@ -98,6 +99,7 @@ def delete_catalog_record(instance) -> None:
 
 def _resolve_catalog_model(catalog: str):
     mapping = {
+        "sectors": Sector,
         "departments": OrganizationalDepartment,
         "job-titles": JobTitle,
         "leadership-titles": LeadershipTitleCatalog,
@@ -116,15 +118,31 @@ def get_catalog_usage_map(catalog: str, item_ids: list[int], *, actor: User) -> 
         CourseAudienceJobTitle,
         CourseAudienceLeadership,
         CourseAudienceMetroLine,
+        CourseAudienceSector,
     )
 
     is_dev = getattr(actor, "role_id", "") == "developer"
     result: dict[int, dict[str, int]] = {
-        iid: {"usersCount": 0, "jobTitlesCount": 0, "coursesCount": 0, "totalBlockers": 0}
+        iid: {"usersCount": 0, "jobTitlesCount": 0, "departmentsCount": 0, "coursesCount": 0, "totalBlockers": 0}
         for iid in item_ids
     }
 
-    if catalog == "departments":
+    if catalog == "sectors":
+        for row in OrganizationalDepartment.objects.filter(sector_id__in=item_ids).values("sector_id").annotate(
+            cnt=Count("id", distinct=True)
+        ):
+            result[row["sector_id"]]["departmentsCount"] = int(row["cnt"] or 0)
+        u_qs = UserOrganizationalDepartment.objects.filter(department__sector_id__in=item_ids)
+        if not is_dev:
+            u_qs = u_qs.exclude(user__role_id="developer")
+        for row in u_qs.values("department__sector_id").annotate(cnt=Count("user_id", distinct=True)):
+            result[row["department__sector_id"]]["usersCount"] = int(row["cnt"] or 0)
+        for row in CourseAudienceSector.objects.filter(sector_id__in=item_ids).values("sector_id").annotate(
+            cnt=Count("course_id", distinct=True)
+        ):
+            result[row["sector_id"]]["coursesCount"] = int(row["cnt"] or 0)
+
+    elif catalog == "departments":
         u_qs = UserOrganizationalDepartment.objects.filter(department_id__in=item_ids)
         if not is_dev:
             u_qs = u_qs.exclude(user__role_id="developer")
@@ -189,7 +207,9 @@ def get_catalog_usage_map(catalog: str, item_ids: list[int], *, actor: User) -> 
             result[row["metro_line_id"]]["coursesCount"] = int(row["cnt"] or 0)
 
     for entry in result.values():
-        entry["totalBlockers"] = entry["usersCount"] + entry["jobTitlesCount"] + entry["coursesCount"]
+        entry["totalBlockers"] = (
+            entry["usersCount"] + entry["jobTitlesCount"] + entry["departmentsCount"] + entry["coursesCount"]
+        )
 
     return result
 

@@ -8,7 +8,6 @@ import { Card } from '@/shared/ui/Card';
 import { Icon } from '@/shared/ui/Icon';
 import { useToast } from '@/shared/ui/Toast';
 import {
-  DEFAULT_LEADERSHIP_TITLES,
   USER_ROLE_LABELS_AR,
   USER_STATUS_LABELS_AR,
   formatMaritalStatusByGender,
@@ -40,8 +39,13 @@ interface CatalogItem {
   nameAr?: string;
   label?: string;
   code?: string;
+  sectorId?: number | null;
+  isOfficialSector?: boolean;
+  isActive?: boolean;
   departmentId?: number | null;
 }
+
+const EXTERNAL_SECTOR_VALUE = '__external_training__';
 
 interface FormState {
   name: string;
@@ -59,6 +63,7 @@ interface FormState {
   serviceEndDate: string;
   metroLineId: string;
   employeeNumber: string;
+  sectorKey: string;
   jobTitle: string;
   leadershipTitle: string;
   department: string;
@@ -101,6 +106,7 @@ const INITIAL_FORM_STATE: FormState = {
   serviceEndDate: '',
   metroLineId: '',
   employeeNumber: '',
+  sectorKey: '',
   jobTitle: '',
   leadershipTitle: '',
   department: '',
@@ -194,9 +200,11 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
   const [maritalStatuses, setMaritalStatuses] = useState<CatalogItem[]>([]);
   const [militaryStatuses, setMilitaryStatuses] = useState<CatalogItem[]>([]);
   const [metroLines, setMetroLines] = useState<CatalogItem[]>([]);
+  const [sectorRecords, setSectorRecords] = useState<CatalogItem[]>([]);
   const [departmentRecords, setDepartmentRecords] = useState<CatalogItem[]>([]);
   const [jobTitleRecords, setJobTitleRecords] = useState<CatalogItem[]>([]);
-  const [leadershipTitleOptions, setLeadershipTitleOptions] = useState<string[]>([...DEFAULT_LEADERSHIP_TITLES]);
+  const [leadershipTitleOptions, setLeadershipTitleOptions] = useState<string[]>([]);
+  const [catalogLoadError, setCatalogLoadError] = useState<string | null>(null);
   const [hasEdited, setHasEdited] = useState(false);
   const [phoneTouched, setPhoneTouched] = useState(false);
   const [isJobDropdownOpen, setIsJobDropdownOpen] = useState(false);
@@ -212,23 +220,30 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const isExternalTraining = formData.sectorKey === EXTERNAL_SECTOR_VALUE;
+
+  const departmentsForSelectedSector = useMemo(() => {
+    if (isExternalTraining || !formData.sectorKey) return [];
+    return departmentRecords.filter((d) => String(d.sectorId ?? '') === formData.sectorKey);
+  }, [departmentRecords, formData.sectorKey, isExternalTraining]);
+
   const departmentOptions = useMemo(() => {
-    return departmentRecords.map((d) => d.nameAr || d.name || '').filter(Boolean);
-  }, [departmentRecords]);
+    return departmentsForSelectedSector.map((d) => d.nameAr || d.name || '').filter(Boolean);
+  }, [departmentsForSelectedSector]);
 
   const jobTitleOptionsForSelectedDept = useMemo(() => {
-    if (jobTitleRecords.length === 0) return [];
-    const matchedDept = departmentRecords.find(
+    if (isExternalTraining || jobTitleRecords.length === 0) return [];
+    const matchedDept = departmentsForSelectedSector.find(
       (d) => (d.nameAr || d.name || '') === formData.department
     );
     if (!matchedDept) {
-      return jobTitleRecords.map((j) => j.nameAr || j.name || '').filter(Boolean);
+      return [];
     }
     return jobTitleRecords
       .filter((j) => j.departmentId == null || String(j.departmentId) === String(matchedDept.id))
       .map((j) => j.nameAr || j.name || '')
       .filter(Boolean);
-  }, [jobTitleRecords, departmentRecords, formData.department]);
+  }, [jobTitleRecords, departmentsForSelectedSector, formData.department, isExternalTraining]);
 
   const filteredJobTitles = useMemo(() => {
     const query = formData.jobTitle.trim();
@@ -250,37 +265,52 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
   useEffect(() => {
     if (!isActive) return;
     let active = true;
+    setCatalogLoadError(null);
     Promise.allSettled([
       apiClient<{ maritalStatuses?: CatalogItem[] }>('/api/admin/organization/marital-statuses'),
       apiClient<{ militaryStatuses?: CatalogItem[] }>('/api/admin/organization/military-statuses'),
-      apiClient<{ metroLines?: CatalogItem[] }>('/api/admin/organization/metro-lines'),
-      apiClient<{ departments?: CatalogItem[] }>('/api/admin/organization/departments'),
-      apiClient<{ jobTitles?: CatalogItem[] }>('/api/admin/organization/job-titles'),
-      apiClient<{ leadershipTitles?: CatalogItem[] }>('/api/admin/organization/leadership-titles'),
-    ]).then(([maritalRes, militaryRes, lineRes, deptRes, jobRes, leadershipRes]) => {
+      apiClient<{ metroLines?: CatalogItem[] }>('/api/admin/organization/metro-lines?activeOnly=true'),
+      apiClient<{ sectors?: CatalogItem[] }>('/api/admin/organization/sectors?activeOnly=true'),
+      apiClient<{ departments?: CatalogItem[] }>('/api/admin/organization/departments?activeOnly=true'),
+      apiClient<{ jobTitles?: CatalogItem[] }>('/api/admin/organization/job-titles?activeOnly=true'),
+      apiClient<{ leadershipTitles?: CatalogItem[] }>('/api/admin/organization/leadership-titles?activeOnly=true'),
+    ]).then(([maritalRes, militaryRes, lineRes, sectorRes, deptRes, jobRes, leadershipRes]) => {
       if (!active) return;
+      if (sectorRes.status === 'rejected' || deptRes.status === 'rejected' || jobRes.status === 'rejected') {
+        setCatalogLoadError('تعذر تحميل بيانات الهيكل التنظيمي من قاعدة البيانات. يرجى المحاولة لاحقاً.');
+      }
       const mList = maritalRes.status === 'fulfilled' ? maritalRes.value.maritalStatuses || [] : [];
       const milList = militaryRes.status === 'fulfilled' ? militaryRes.value.militaryStatuses || [] : [];
       const lList = lineRes.status === 'fulfilled' ? lineRes.value.metroLines || [] : [];
+      const sRecords = sectorRes.status === 'fulfilled' ? sectorRes.value.sectors || [] : [];
       const dRecords = deptRes.status === 'fulfilled' ? deptRes.value.departments || [] : [];
       const jRecords = jobRes.status === 'fulfilled' ? jobRes.value.jobTitles || [] : [];
       const ltRecords =
         leadershipRes.status === 'fulfilled' ? leadershipRes.value.leadershipTitles || [] : [];
       const ltNames = ltRecords.map((lt) => lt.nameAr || lt.name || '').filter(Boolean);
-      if (ltNames.length > 0) {
-        setLeadershipTitleOptions(ltNames);
-      }
-      const dList = dRecords.map((d) => d.nameAr || d.name || '').filter(Boolean);
-      const jList = jRecords.map((j) => j.nameAr || j.name || '').filter(Boolean);
+      setLeadershipTitleOptions(ltNames);
       setMaritalStatuses(mList);
       setMilitaryStatuses(milList);
       setMetroLines(lList);
+      setSectorRecords(sRecords);
       setDepartmentRecords(dRecords);
       setJobTitleRecords(jRecords);
       setFormData((prev) => {
+        const nextSectorKey =
+          prev.sectorKey || (sRecords[0] ? String(sRecords[0].id) : '');
+        const scopedDepts = nextSectorKey && nextSectorKey !== EXTERNAL_SECTOR_VALUE
+          ? dRecords.filter((d) => String(d.sectorId ?? '') === nextSectorKey)
+          : [];
+        const dList = scopedDepts.map((d) => d.nameAr || d.name || '').filter(Boolean);
         const nextDept =
-          dList.length > 0 && !dList.includes(prev.department) ? dList[0] : prev.department;
-        const matchedDept = dRecords.find((d) => (d.nameAr || d.name || '') === nextDept);
+          nextSectorKey === EXTERNAL_SECTOR_VALUE
+            ? ''
+            : dList.length > 0 && !dList.includes(prev.department)
+            ? dList[0]
+            : dList.includes(prev.department)
+            ? prev.department
+            : '';
+        const matchedDept = scopedDepts.find((d) => (d.nameAr || d.name || '') === nextDept);
         const scopedJobs = matchedDept
           ? jRecords
               .filter(
@@ -288,16 +318,23 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
               )
               .map((j) => j.nameAr || j.name || '')
               .filter(Boolean)
-          : jList;
-        const validJobs = scopedJobs.length > 0 ? scopedJobs : jList;
+          : [];
         const nextJob =
-          validJobs.length > 0 && !validJobs.includes(prev.jobTitle) ? validJobs[0] : prev.jobTitle;
+          scopedJobs.length > 0 && !scopedJobs.includes(prev.jobTitle)
+            ? scopedJobs[0]
+            : scopedJobs.includes(prev.jobTitle)
+            ? prev.jobTitle
+            : '';
         return {
           ...prev,
           maritalStatusId: prev.maritalStatusId || (mList[0] ? String(mList[0].id) : ''),
           militaryServiceStatusId:
             prev.militaryServiceStatusId || (milList[0] ? String(milList[0].id) : ''),
-          metroLineId: prev.metroLineId || (lList[0] ? String(lList[0].id) : ''),
+          metroLineId:
+            nextSectorKey === EXTERNAL_SECTOR_VALUE
+              ? ''
+              : prev.metroLineId || (lList[0] ? String(lList[0].id) : ''),
+          sectorKey: nextSectorKey,
           department: nextDept,
           jobTitle: nextJob,
         };
@@ -398,8 +435,8 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
       errs.serviceEndDate = 'تاريخ انتهاء الخدمة لا يمكن أن يسبق تاريخ التعيين';
     }
 
-    if (formData.department.trim() && !formData.jobTitle.trim()) {
-      errs.jobTitle = 'يرجى تحديد أو إدخال المسمى الوظيفي';
+    if (!isExternalTraining && formData.department.trim() && !formData.jobTitle.trim() && jobTitleOptionsForSelectedDept.length > 0) {
+      errs.jobTitle = 'يرجى تحديد المسمى الوظيفي';
     }
 
     if (!formData.password) {
@@ -436,6 +473,17 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
 
     setIsSubmitting(true);
     try {
+      const matchedDeptObj = !isExternalTraining
+        ? departmentsForSelectedSector.find((d) => (d.nameAr || d.name || '') === formData.department.trim())
+        : undefined;
+      const matchedJobObj = !isExternalTraining
+        ? jobTitleRecords.find(
+            (j) =>
+              (j.nameAr || j.name || '') === formData.jobTitle.trim() &&
+              (j.departmentId == null || (matchedDeptObj && String(j.departmentId) === String(matchedDeptObj.id)))
+          )
+        : undefined;
+
       const payload: CreateUserRequestDTO = {
         name: formData.name.trim(),
         nameEn: formData.nameEn.trim() || undefined,
@@ -451,11 +499,15 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
         militaryServiceStatusId: formData.militaryServiceStatusId || undefined,
         appointmentDate: formData.appointmentDate,
         serviceEndDate: formData.serviceEndDate || null,
-        metroLineId: formData.metroLineId || undefined,
+        registrationType: isExternalTraining ? 'external_training' : 'internal_employee',
+        sectorId: !isExternalTraining && formData.sectorKey ? Number(formData.sectorKey) : null,
+        departmentId: matchedDeptObj ? Number(matchedDeptObj.id) : null,
+        jobTitleId: matchedJobObj ? Number(matchedJobObj.id) : null,
+        metroLineId: isExternalTraining ? null : formData.metroLineId || undefined,
         employeeNumber: formData.employeeNumber.trim() || undefined,
-        jobTitle: formData.jobTitle.trim(),
-        leadershipTitle: formData.leadershipTitle.trim() || undefined,
-        department: formData.department.trim(),
+        jobTitle: isExternalTraining ? '' : formData.jobTitle.trim(),
+        leadershipTitle: isExternalTraining ? undefined : formData.leadershipTitle.trim() || undefined,
+        department: isExternalTraining ? '' : formData.department.trim(),
         role: formData.role,
         status: formData.status,
         password: formData.password || undefined,
@@ -757,18 +809,86 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
             />
           </div>
 
+      {catalogLoadError && (
+        <Alert variant="warning" title="تعذر تحميل بيانات الهيكل التنظيمي">
+          {catalogLoadError}
+        </Alert>
+      )}
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor="add-user-sector" className="text-xs font-semibold text-text">
+          القطاع / نوع التسجيل
+        </label>
+        <StyledSelect
+          id="add-user-sector"
+          dataTestId="add-user-sector-input"
+          disabled={isSubmitting}
+          value={formData.sectorKey}
+          placeholder="— اختر القطاع أو متدرب خارجي —"
+          emptyMessage="لا توجد قطاعات مسجلة"
+          onChange={(nextSectorKey) => {
+            setHasEdited(true);
+            setIsJobDropdownOpen(false);
+            if (nextSectorKey === EXTERNAL_SECTOR_VALUE) {
+              setFormData((prev) => ({
+                ...prev,
+                sectorKey: EXTERNAL_SECTOR_VALUE,
+                department: '',
+                jobTitle: '',
+                leadershipTitle: '',
+                metroLineId: '',
+              }));
+              return;
+            }
+            const scopedDepts = departmentRecords.filter(
+              (d) => String(d.sectorId ?? '') === nextSectorKey
+            );
+            const firstDeptName = scopedDepts[0] ? scopedDepts[0].nameAr || scopedDepts[0].name || '' : '';
+            const firstDeptId = scopedDepts[0]?.id;
+            const scopedJobs = firstDeptId
+              ? jobTitleRecords
+                  .filter((j) => j.departmentId == null || String(j.departmentId) === String(firstDeptId))
+                  .map((j) => j.nameAr || j.name || '')
+                  .filter(Boolean)
+              : [];
+            setFormData((prev) => ({
+              ...prev,
+              sectorKey: nextSectorKey,
+              department: firstDeptName,
+              jobTitle: scopedJobs[0] || '',
+              metroLineId: prev.metroLineId || (metroLines[0] ? String(metroLines[0].id) : ''),
+            }));
+          }}
+          options={[
+            ...sectorRecords.map((sec) => ({
+              value: String(sec.id),
+              label:
+                sec.isOfficialSector === false
+                  ? `${sec.nameAr || sec.name} (مجموعة تنظيمية)`
+                  : sec.nameAr || sec.name || String(sec.id),
+            })),
+            { value: EXTERNAL_SECTOR_VALUE, label: 'متدرب خارجي (تسجيل خارج الهيكل)' },
+          ]}
+        />
+      </div>
+
+      {isExternalTraining ? (
+        <div className="md:col-span-2 p-3 rounded-lg bg-info/10 border border-info/30 text-xs text-text-heading" data-testid="add-user-external-notice">
+          <strong>متدرب خارجي:</strong> تم ضبط حالة التسجيل تلقائياً كمتدرب خارجي؛ لا يتبع أي قطاع أو إدارة أو مسمى وظيفي داخلي ولا يُطلب اختيار خط مترو.
+        </div>
+      ) : (
+        <>
           <div className="flex flex-col gap-1.5">
             <label htmlFor="add-user-dept" className="text-xs font-semibold text-text">
-              القطاع / الإدارة
+              الإدارة
             </label>
             <StyledSelect
               id="add-user-dept"
               dataTestId="add-user-dept-input"
-              disabled={isSubmitting}
+              disabled={isSubmitting || !formData.sectorKey}
               hasError={Boolean(errors.department)}
               value={formData.department}
-              placeholder="— بدون قطاع (غير محدد) —"
-              emptyMessage="لا توجد إدارات مسجلة"
+              placeholder={formData.sectorKey ? '— بدون إدارة (غير محدد) —' : 'اختر القطاع أولاً'}
+              emptyMessage="لا توجد إدارات تابعة لهذا القطاع"
               onChange={(nextDept) => {
                 updateField('department', nextDept);
                 if (!nextDept) {
@@ -777,7 +897,7 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
                   return;
                 }
                 if (jobTitleRecords.length > 0) {
-                  const matchedDept = departmentRecords.find(
+                  const matchedDept = departmentsForSelectedSector.find(
                     (d) => (d.nameAr || d.name || '') === nextDept
                   );
                   if (matchedDept) {
@@ -797,7 +917,7 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
                 }
               }}
               options={[
-                { value: '', label: '— بدون قطاع (غير محدد) —' },
+                { value: '', label: '— بدون إدارة (غير محدد) —' },
                 ...departmentOptions.map((dept) => ({ value: dept, label: dept })),
               ]}
             />
@@ -933,6 +1053,8 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
               }))}
             />
           </div>
+        </>
+      )}
 
           <div className="flex flex-col gap-1.5">
             <label htmlFor="add-user-military" className="text-xs font-semibold text-text">

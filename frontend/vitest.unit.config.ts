@@ -40,6 +40,7 @@ export default defineConfig({
       'src/test/group-member-removal-modal.test.tsx',
       'src/test/leadership-titles-catalog.test.tsx',
       'src/test/organization-catalog-resolve.test.tsx',
+      'src/test/org-structure-hierarchy.test.tsx',
       'src/test/password-ux-policy.test.tsx',
       'src/test/progress.test.ts',
       'src/test/protected-media-stream.test.tsx',

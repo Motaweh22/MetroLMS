@@ -82,6 +82,16 @@ def _sync_course_audience(course: Course, data: dict) -> None:
         if course.access_mode != raw_access_mode:
             course.access_mode = raw_access_mode
             course.save(update_fields=["access_mode", "updated_at"])
+    if "targetSectorIds" in data and isinstance(data.get("targetSectorIds"), list):
+        from apps.courses.models import CourseAudienceSector
+        from apps.organization.models import Sector
+
+        sec_ids = [int(x) for x in data["targetSectorIds"] if str(x).isdigit()]
+        valid_sec_ids = list(Sector.objects.filter(pk__in=sec_ids).values_list("id", flat=True))
+        CourseAudienceSector.objects.filter(course=course).delete()
+        for sid in valid_sec_ids:
+            CourseAudienceSector.objects.create(course=course, sector_id=sid)
+
     if "targetDepartmentIds" in data and isinstance(data.get("targetDepartmentIds"), list):
         dept_ids = [int(x) for x in data["targetDepartmentIds"] if str(x).isdigit()]
         valid_dept_ids = list(OrganizationalDepartment.objects.filter(pk__in=dept_ids).values_list("id", flat=True))
@@ -1525,18 +1535,8 @@ class CourseQrJoinView(APIView):
         )
 
 
-CANONICAL_LEADERSHIP_TITLES = [
-    "رئيس قطاع / رئيس إدارة مركزية",
-    "مدير عام",
-    "مدير إدارة",
-    "رئيس قسم / رئيس وحدة",
-    "مشرف / رئيس وردية",
-    "قائد فريق / منسق",
-]
-
-
 class AdminCourseVisibilityCatalogView(APIView):
-    """GET /api/admin/course-visibility — Courses, Departments, Job Titles, and Leadership Titles visibility matrix."""
+    """GET /api/admin/course-visibility — Courses, Sectors, Departments, Job Titles, and Leadership Titles visibility matrix."""
 
     permission_classes = [IsAuthenticated]
 
@@ -1552,8 +1552,14 @@ class AdminCourseVisibilityCatalogView(APIView):
             CourseAudienceDepartment,
             CourseAudienceJobTitle,
             CourseAudienceLeadership,
+            CourseAudienceMetroLine,
+            CourseAudienceSector,
         )
-        from apps.organization.models import JobTitle, OrganizationalDepartment
+        from apps.organization.models import JobTitle, OrganizationalDepartment, Sector
+
+        sector_map: dict[int, list[str]] = {}
+        for row in CourseAudienceSector.objects.all().values("course_id", "sector_id"):
+            sector_map.setdefault(row["course_id"], []).append(str(row["sector_id"]))
 
         dept_map: dict[int, list[str]] = {}
         for row in CourseAudienceDepartment.objects.all().values("course_id", "department_id"):
@@ -1562,6 +1568,10 @@ class AdminCourseVisibilityCatalogView(APIView):
         job_map: dict[int, list[str]] = {}
         for row in CourseAudienceJobTitle.objects.all().values("course_id", "job_title_id"):
             job_map.setdefault(row["course_id"], []).append(str(row["job_title_id"]))
+
+        line_map: dict[int, list[str]] = {}
+        for row in CourseAudienceMetroLine.objects.all().values("course_id", "metro_line_id"):
+            line_map.setdefault(row["course_id"], []).append(str(row["metro_line_id"]))
 
         leadership_map: dict[int, list[str]] = {}
         for row in CourseAudienceLeadership.objects.all().values("course_id", "leadership_title"):
@@ -1573,11 +1583,24 @@ class AdminCourseVisibilityCatalogView(APIView):
                 "title": c.title,
                 "lifecycleStatus": c.lifecycle_status,
                 "accessMode": c.access_mode,
+                "targetSectorIds": sector_map.get(c.id, []),
                 "targetDepartmentIds": dept_map.get(c.id, []),
                 "targetJobTitleIds": job_map.get(c.id, []),
+                "targetMetroLineIds": line_map.get(c.id, []),
                 "targetLeadershipTitles": leadership_map.get(c.id, []),
             }
             for c in Course.objects.exclude(lifecycle_status="Archived").order_by("id")
+        ]
+
+        sectors_data = [
+            {
+                "id": str(s.id),
+                "nameAr": s.name_ar,
+                "nameEn": s.name_en or "",
+                "isOfficialSector": bool(s.is_official_sector),
+                "isActive": bool(s.is_active),
+            }
+            for s in Sector.objects.all().order_by("sort_order", "id")
         ]
 
         departments_data = [
@@ -1585,8 +1608,11 @@ class AdminCourseVisibilityCatalogView(APIView):
                 "id": str(d.id),
                 "nameAr": d.name_ar,
                 "nameEn": d.name_en or "",
+                "sectorId": str(d.sector_id) if d.sector_id else None,
+                "sectorNameAr": d.sector.name_ar if d.sector else None,
+                "isActive": bool(d.is_active),
             }
-            for d in OrganizationalDepartment.objects.all().order_by("id")
+            for d in OrganizationalDepartment.objects.select_related("sector").all().order_by("id")
         ]
 
         job_titles_data = [
@@ -1596,19 +1622,21 @@ class AdminCourseVisibilityCatalogView(APIView):
                 "nameEn": j.name_en or "",
                 "departmentId": str(j.department_id) if j.department_id else None,
                 "departmentNameAr": j.department.name_ar if j.department else None,
+                "isActive": bool(j.is_active),
             }
             for j in JobTitle.objects.select_related("department").all().order_by("id")
         ]
 
         catalog_titles = list(
-            LeadershipTitleCatalog.objects.all().order_by("id").values_list("name_ar", flat=True)
+            LeadershipTitleCatalog.objects.filter(is_active=True).order_by("id").values_list("name_ar", flat=True)
         )
         return success_response(
             {
                 "courses": courses_data,
+                "sectors": sectors_data,
                 "departments": departments_data,
                 "jobTitles": job_titles_data,
-                "leadershipTitles": catalog_titles or CANONICAL_LEADERSHIP_TITLES,
+                "leadershipTitles": catalog_titles,
             }
         )
 
@@ -1638,6 +1666,7 @@ class AdminCourseVisibilityUpdateView(APIView):
             CourseAudienceDepartment,
             CourseAudienceJobTitle,
             CourseAudienceLeadership,
+            CourseAudienceSector,
         )
         from apps.governance.services.governance_service import record_audit_log
 
@@ -1649,12 +1678,17 @@ class AdminCourseVisibilityUpdateView(APIView):
                 target_entity_type="Course",
                 target_entity_id=str(course.id),
                 details_snapshot={
+                    "targetSectorIds": request.data.get("targetSectorIds", []),
                     "targetDepartmentIds": request.data.get("targetDepartmentIds", []),
                     "targetJobTitleIds": request.data.get("targetJobTitleIds", []),
                     "targetLeadershipTitles": request.data.get("targetLeadershipTitles", []),
                 },
             )
 
+        sector_ids = [
+            str(x)
+            for x in CourseAudienceSector.objects.filter(course=course).values_list("sector_id", flat=True)
+        ]
         dept_ids = [
             str(x)
             for x in CourseAudienceDepartment.objects.filter(course=course).values_list("department_id", flat=True)
@@ -1670,6 +1704,7 @@ class AdminCourseVisibilityUpdateView(APIView):
         return success_response(
             {
                 "courseId": str(course.id),
+                "targetSectorIds": sector_ids,
                 "targetDepartmentIds": dept_ids,
                 "targetJobTitleIds": job_ids,
                 "targetLeadershipTitles": leadership_titles,
@@ -1695,9 +1730,9 @@ class AdminScopeCourseVisibilityUpdateView(APIView):
         raw_scope_id = str(request.data.get("scopeId") or "").strip()
         raw_course_ids = request.data.get("courseIds")
         if (
-            scope_type not in {"department", "job_title", "leadership"}
+            scope_type not in {"sector", "department", "job_title", "leadership"}
             or not raw_scope_id
-            or (scope_type in {"department", "job_title"} and not raw_scope_id.isdigit())
+            or (scope_type in {"sector", "department", "job_title"} and not raw_scope_id.isdigit())
             or not isinstance(raw_course_ids, list)
         ):
             return error_response(
@@ -1713,11 +1748,18 @@ class AdminScopeCourseVisibilityUpdateView(APIView):
             CourseAudienceDepartment,
             CourseAudienceJobTitle,
             CourseAudienceLeadership,
+            CourseAudienceSector,
         )
         from apps.governance.services.governance_service import record_audit_log
 
         with transaction.atomic():
-            if scope_type == "department":
+            if scope_type == "sector":
+                scope_id = int(raw_scope_id)
+                CourseAudienceSector.objects.filter(sector_id=scope_id).delete()
+                for cid in selected_course_ids:
+                    if Course.objects.filter(pk=cid).exists():
+                        CourseAudienceSector.objects.create(course_id=cid, sector_id=scope_id)
+            elif scope_type == "department":
                 scope_id = int(raw_scope_id)
                 CourseAudienceDepartment.objects.filter(department_id=scope_id).delete()
                 for cid in selected_course_ids:

@@ -10,9 +10,11 @@ from rest_framework.views import APIView
 from apps.organization.api.serializers.org import (
     BilingualCatalogSerializer,
     CodedCatalogSerializer,
+    DepartmentCatalogSerializer,
     DepartmentTrackSerializer,
     HistoricalServiceTrainingSerializer,
     JobTitleCatalogSerializer,
+    SectorCatalogSerializer,
 )
 from apps.organization.models import (
     DepartmentTrack,
@@ -23,6 +25,7 @@ from apps.organization.models import (
     MetroLine,
     MilitaryServiceStatusCatalog,
     OrganizationalDepartment,
+    Sector,
     UserJobTitle,
     UserOrganizationalDepartment,
 )
@@ -81,22 +84,51 @@ class DepartmentTrackListView(APIView):
         tracks = list(DepartmentTrack.objects.all().order_by("department_code"))
         track_by_code = {t.department_code: t for t in tracks}
 
-        org_depts = list(OrganizationalDepartment.objects.all().order_by("id"))
+        org_depts = list(OrganizationalDepartment.objects.select_related("sector").all().order_by("id"))
+        sectors = list(Sector.objects.all().order_by("sort_order", "id"))
         canonical_departments: list[dict] = []
         departments_dto: list[dict] = []
+        sectors_dto: list[dict] = []
         seen_codes: set[str] = set()
+
+        for sec in sectors:
+            sec_code = f"SECTOR-{sec.id}"
+            seen_codes.add(sec_code)
+            sec_track = track_by_code.get(sec_code)
+            sec_dto = _serialize_dept_permission(sec_code, sec.name_ar, sec_track)
+            sec_dto["isOfficialSector"] = bool(sec.is_official_sector)
+            sec_dto["isActive"] = bool(sec.is_active)
+            sec_dto["scopeType"] = "sector"
+            sectors_dto.append(sec_dto)
 
         for dept in org_depts:
             code = f"DEPT-{dept.id}"
             seen_codes.add(code)
+            dept_track = track_by_code.get(code)
+            sec_track = track_by_code.get(f"SECTOR-{dept.sector_id}") if dept.sector_id else None
+            effective_tracks = (
+                list(dept_track.allowed_tracks_json)
+                if dept_track is not None
+                else (list(sec_track.allowed_tracks_json) if sec_track is not None else [])
+            )
             canonical_departments.append(
                 {
                     "id": code,
                     "nameAr": dept.name_ar,
                     "nameEn": dept.name_en or dept.name_ar,
+                    "sectorId": dept.sector_id,
+                    "sectorNameAr": dept.sector.name_ar if dept.sector else None,
+                    "isActive": bool(dept.is_active),
                 }
             )
-            departments_dto.append(_serialize_dept_permission(code, dept.name_ar, track_by_code.get(code)))
+            dept_dto = _serialize_dept_permission(code, dept.name_ar, dept_track)
+            dept_dto["sectorId"] = dept.sector_id
+            dept_dto["sectorNameAr"] = dept.sector.name_ar if dept.sector else None
+            dept_dto["effectiveTracks"] = effective_tracks
+            dept_dto["inheritedFromSector"] = dept_track is None and sec_track is not None
+            dept_dto["isActive"] = bool(dept.is_active)
+            dept_dto["scopeType"] = "department"
+            departments_dto.append(dept_dto)
 
         for code, trk in track_by_code.items():
             if code not in seen_codes:
@@ -107,6 +139,7 @@ class DepartmentTrackListView(APIView):
         return success_response(
             {
                 "departmentTracks": DepartmentTrackSerializer(tracks, many=True).data,
+                "sectors": sectors_dto,
                 "departments": departments_dto,
                 "canonicalDepartments": canonical_departments,
                 "tracks": _real_tracks_from_courses(),
@@ -161,6 +194,10 @@ class DepartmentTrackDetailView(APIView):
             org = OrganizationalDepartment.objects.filter(pk=int(department_code[5:])).first()
             if org is not None:
                 dept_name = org.name_ar
+        elif department_code.startswith("SECTOR-") and department_code[7:].isdigit():
+            sec = Sector.objects.filter(pk=int(department_code[7:])).first()
+            if sec is not None:
+                dept_name = sec.name_ar
         return success_response(
             {
                 "departmentTrack": DepartmentTrackSerializer(track).data,
@@ -195,6 +232,10 @@ class _BaseCatalogListView(APIView):
 
     def get(self, request: Request):
         qs = self.model.objects.all().order_by("id")
+        if str(request.query_params.get("activeOnly", "")).lower() in {"1", "true", "yes"} and hasattr(
+            self.model, "is_active"
+        ):
+            qs = qs.filter(is_active=True)
         return success_response({self.key_name: self._serialize_with_usage(request, qs)})
 
     def post(self, request: Request):
@@ -259,14 +300,108 @@ class _BaseCatalogDetailView(APIView):
         return success_response({"deleted": True, "id": item_id})
 
 
+class SectorListView(_BaseCatalogListView):
+    model = Sector
+    serializer_class = SectorCatalogSerializer
+    key_name = "sectors"
+    catalog_slug = "sectors"
+
+    def get(self, request: Request):
+        qs = self.model.objects.all().order_by("sort_order", "id")
+        if str(request.query_params.get("activeOnly", "")).lower() in {"1", "true", "yes"}:
+            qs = qs.filter(is_active=True)
+        if str(request.query_params.get("officialOnly", "")).lower() in {"1", "true", "yes"}:
+            qs = qs.filter(is_official_sector=True)
+        return success_response({self.key_name: self._serialize_with_usage(request, qs)})
+
+
+class SectorDetailView(_BaseCatalogDetailView):
+    model = Sector
+    serializer_class = SectorCatalogSerializer
+
+
 class DepartmentListView(_BaseCatalogListView):
     model = OrganizationalDepartment
+    serializer_class = DepartmentCatalogSerializer
     key_name = "departments"
     catalog_slug = "departments"
+
+    def get(self, request: Request):
+        qs = self.model.objects.select_related("sector").all().order_by("id")
+        sector_id = request.query_params.get("sectorId")
+        if sector_id and str(sector_id).isdigit():
+            qs = qs.filter(sector_id=int(sector_id))
+        if str(request.query_params.get("activeOnly", "")).lower() in {"1", "true", "yes"}:
+            qs = qs.filter(is_active=True)
+        return success_response({self.key_name: self._serialize_with_usage(request, qs)})
+
+    def post(self, request: Request):
+        serializer = self.serializer_class(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        sector_id = serializer.validated_data.get("sector_id")
+        if sector_id is None or not Sector.objects.filter(pk=sector_id).exists():
+            return error_response(
+                "VALIDATION_ERROR",
+                "يجب اختيار القطاع أو المجموعة التنظيمية التابعة للإدارة.",
+                status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            with transaction.atomic():
+                obj = self.model.objects.create(**serializer.validated_data)
+                obj = self.model.objects.select_related("sector").get(pk=obj.pk)
+        except IntegrityError:
+            return error_response(
+                "CONFLICT",
+                "تعارض في معالجة الطلب. قد تكون الإدارة مسجلة بالفعل.",
+                status.HTTP_409_CONFLICT,
+            )
+        return success_response({"department": self.serializer_class(obj).data}, status_code=status.HTTP_201_CREATED)
 
 
 class DepartmentDetailView(_BaseCatalogDetailView):
     model = OrganizationalDepartment
+    serializer_class = DepartmentCatalogSerializer
+
+    def _update(self, request: Request, item_id: int, partial: bool):
+        obj = self.model.objects.select_related("sector").filter(pk=item_id).first()
+        if obj is None:
+            return error_response("RESOURCE_NOT_FOUND", "المورد المطلوب غير موجود أو تم نقله.", status.HTTP_404_NOT_FOUND)
+        serializer = self.serializer_class(data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        if "sector_id" in serializer.validated_data:
+            new_sec_id = serializer.validated_data.get("sector_id")
+            if new_sec_id is None or not Sector.objects.filter(pk=new_sec_id).exists():
+                return error_response(
+                    "VALIDATION_ERROR",
+                    "القطاع المحدد غير موجود.",
+                    status.HTTP_400_BAD_REQUEST,
+                )
+        old_sector_id = obj.sector_id
+        for attr, val in serializer.validated_data.items():
+            setattr(obj, attr, val)
+        try:
+            with transaction.atomic():
+                obj.save()
+                obj.refresh_from_db()
+                if old_sector_id != obj.sector_id:
+                    from apps.learning.services.learning_service import reconcile_user_enrollments_on_org_change
+
+                    affected_user_ids = list(
+                        UserOrganizationalDepartment.objects.filter(department=obj).values_list("user_id", flat=True)
+                    )
+                    if affected_user_ids:
+                        from apps.identity.models import User as IdentityUser
+
+                        for u in IdentityUser.objects.filter(pk__in=affected_user_ids):
+                            reconcile_user_enrollments_on_org_change(actor=request.user, user=u)
+        except IntegrityError:
+            return error_response(
+                "CONFLICT",
+                "تعارض في معالجة الطلب. قد يكون الاسم مسجلاً بالفعل.",
+                status.HTTP_409_CONFLICT,
+            )
+        obj = self.model.objects.select_related("sector").get(pk=obj.pk)
+        return success_response({"item": self.serializer_class(obj).data})
 
 
 class JobTitleListView(_BaseCatalogListView):
@@ -276,7 +411,7 @@ class JobTitleListView(_BaseCatalogListView):
     catalog_slug = "job-titles"
 
     def get(self, request: Request):
-        qs = self.model.objects.select_related("department").all().order_by("id")
+        qs = self.model.objects.select_related("department", "department__sector").all().order_by("id")
         dept_id = request.query_params.get("departmentId")
         if dept_id and str(dept_id).isdigit():
             from django.db.models import Q
@@ -284,6 +419,8 @@ class JobTitleListView(_BaseCatalogListView):
             qs = qs.filter(Q(department_id=int(dept_id)) | Q(department__isnull=True))
         elif dept_id == "global":
             qs = qs.filter(department__isnull=True)
+        if str(request.query_params.get("activeOnly", "")).lower() in {"1", "true", "yes"}:
+            qs = qs.filter(is_active=True)
         return success_response({self.key_name: self._serialize_with_usage(request, qs)})
 
 

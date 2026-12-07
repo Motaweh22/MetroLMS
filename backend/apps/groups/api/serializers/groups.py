@@ -73,6 +73,7 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
     isArchived = serializers.BooleanField(source="is_archived", read_only=True)
     autoRenewalEnabled = serializers.BooleanField(source="auto_renewal_enabled", read_only=True)
     intervalDays = serializers.IntegerField(source="interval_days", read_only=True)
+    startDateTime = serializers.SerializerMethodField()
     deadlineDateTime = serializers.DateTimeField(source="deadline_datetime", read_only=True)
     nextScheduledRenewalDate = serializers.DateTimeField(source="next_scheduled_renewal_date", read_only=True)
     operationalStatus = serializers.SerializerMethodField()
@@ -306,7 +307,7 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
 
     def get_instructors(self, obj: TrainingGroup) -> list[dict]:
         import re as _re
-        from apps.organization.models import UserDepartment, UserJobTitle
+        from apps.organization.models import UserJobTitle, UserOrganizationalDepartment
 
         rows = self._get_assistants(obj)
         user_ids = [r.user_id for r in rows]
@@ -314,7 +315,7 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
         job_map: dict[int, str] = {}
         if user_ids:
             for link in (
-                UserDepartment.objects.filter(user_id__in=user_ids)
+                UserOrganizationalDepartment.objects.filter(user_id__in=user_ids)
                 .select_related("department")
                 .order_by("id")
             ):
@@ -584,14 +585,45 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
                         "reasonAr": f"متبقي {days_rem} يوم على انتهاء المهلة",
                     }
 
+            from apps.organization.models import UserJobTitle, UserOrganizationalDepartment
+
+            member_user_ids = [m.user_id for m in memberships]
+            m_dept_map: dict[int, str] = {}
+            m_sector_map: dict[int, str] = {}
+            m_job_map: dict[int, str] = {}
+            if member_user_ids:
+                for dl in (
+                    UserOrganizationalDepartment.objects.filter(user_id__in=member_user_ids)
+                    .select_related("department", "department__sector")
+                    .order_by("id")
+                ):
+                    if dl.user_id not in m_dept_map and dl.department is not None:
+                        m_dept_map[dl.user_id] = dl.department.name_ar
+                        if dl.department.sector is not None:
+                            m_sector_map[dl.user_id] = dl.department.sector.name_ar
+                for jl in (
+                    UserJobTitle.objects.filter(user_id__in=member_user_ids)
+                    .select_related("job_title", "department", "department__sector")
+                    .order_by("id")
+                ):
+                    if jl.user_id not in m_job_map and jl.job_title is not None:
+                        m_job_map[jl.user_id] = jl.job_title.name_ar
+                    if jl.user_id not in m_dept_map and jl.department is not None:
+                        m_dept_map[jl.user_id] = jl.department.name_ar
+                        if jl.department.sector is not None:
+                            m_sector_map[jl.user_id] = jl.department.sector.name_ar
+
+            is_ext_member = getattr(m.user, "registration_type", "internal_employee") == "external_training"
             trainee_metrics.append(
                 {
                     "userId": str(m.user_id),
                     "userName": m.user.full_name,
                     "email": m.user.email or m.user.phone_e164,
                     "phone": m.user.phone_e164 or "",
-                    "department": "",
-                    "jobTitle": "متدرب",
+                    "registrationType": getattr(m.user, "registration_type", "internal_employee") or "internal_employee",
+                    "sector": "متدرب خارجي" if is_ext_member else m_sector_map.get(m.user_id, ""),
+                    "department": "" if is_ext_member else m_dept_map.get(m.user_id, ""),
+                    "jobTitle": "متدرب خارجي" if is_ext_member else (m_job_map.get(m.user_id, "") or "متدرب"),
                     "enrolledAt": m.joined_at.isoformat() if m.joined_at else "",
                     "startedCoursesCount": started_c,
                     "completedCoursesCount": completed_c,

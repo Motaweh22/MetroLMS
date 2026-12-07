@@ -114,6 +114,16 @@ class CourseListSerializer(serializers.ListSerializer):
                 lessons_by_mod.setdefault(lesson.module_id, []).append(lesson)
 
         # 5. Audience tables (4 bulk queries)
+        from apps.courses.models import CourseAudienceSector
+
+        sector_map: dict[int, list[int]] = {}
+        for cid, sid in (
+            CourseAudienceSector.objects.filter(course_id__in=course_ids)
+            .order_by("sector_id")
+            .values_list("course_id", "sector_id")
+        ):
+            sector_map.setdefault(cid, []).append(sid)
+
         dept_map: dict[int, list[int]] = {}
         for cid, did in (
             CourseAudienceDepartment.objects.filter(course_id__in=course_ids)
@@ -190,6 +200,7 @@ class CourseListSerializer(serializers.ListSerializer):
                         break
             c._ser_pub_cover = pub_cover
             c._ser_lessons_by_mod = lessons_by_mod
+            c._ser_sector_ids = sector_map.get(c.id, [])
             c._ser_dept_ids = dept_map.get(c.id, [])
             c._ser_job_ids = job_id_map.get(c.id, [])
             c._ser_job_names = job_name_map.get(c.id, [])
@@ -227,6 +238,7 @@ class CourseSerializer(serializers.ModelSerializer):
     rating = serializers.SerializerMethodField()
     ratingCount = serializers.SerializerMethodField()
     enrollmentCount = serializers.SerializerMethodField()
+    targetSectorIds = serializers.SerializerMethodField()
     targetDepartmentIds = serializers.SerializerMethodField()
     targetJobTitleIds = serializers.SerializerMethodField()
     targetJobTitles = serializers.SerializerMethodField()
@@ -283,6 +295,7 @@ class CourseSerializer(serializers.ModelSerializer):
             "prerequisiteCourseIds",
             "prerequisiteCourseId",
             "externalResources",
+            "targetSectorIds",
             "targetDepartmentIds",
             "targetJobTitleIds",
             "targetJobTitles",
@@ -401,6 +414,17 @@ class CourseSerializer(serializers.ModelSerializer):
 
     def get_rating(self, obj: Course) -> float:
         return 0.0
+
+    def get_targetSectorIds(self, obj: Course) -> list[int]:
+        if hasattr(obj, "_ser_sector_ids"):
+            return obj._ser_sector_ids
+        from apps.courses.models import CourseAudienceSector
+
+        return list(
+            CourseAudienceSector.objects.filter(course=obj)
+            .order_by("sector_id")
+            .values_list("sector_id", flat=True)
+        )
 
     def get_targetDepartmentIds(self, obj: Course) -> list[int]:
         if hasattr(obj, "_ser_dept_ids"):

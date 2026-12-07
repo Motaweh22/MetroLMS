@@ -146,15 +146,22 @@ export const MemberProfilePage: React.FC = () => {
               </div>
               <p className="text-xs text-text-muted">
                 {user.jobTitle || 'عضو بالمنظومة'}
+                {(user as { sector?: string }).sector ? ` • ${(user as { sector?: string }).sector}` : ''}
                 {user.department ? ` • ${user.department}` : ''}
                 {user.metroLine ? ` • ${user.metroLine}` : ''}
               </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-border/60 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-2 border-t border-border/60 text-xs">
             <div className="bg-surface-alt/50 p-3 rounded-xl border border-border/60">
-              <span className="text-text-muted block mb-0.5">الإدارة / القطاع</span>
+              <span className="text-text-muted block mb-0.5">القطاع</span>
+              <span className="font-bold text-text-heading">
+                {(user as { sector?: string }).sector || 'غير محدد'}
+              </span>
+            </div>
+            <div className="bg-surface-alt/50 p-3 rounded-xl border border-border/60">
+              <span className="text-text-muted block mb-0.5">الإدارة</span>
               <span className="font-bold text-text-heading">{user.department || 'غير محدد'}</span>
             </div>
             <div className="bg-surface-alt/50 p-3 rounded-xl border border-border/60">

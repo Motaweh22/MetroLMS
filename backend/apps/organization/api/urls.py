@@ -16,6 +16,8 @@ from apps.organization.api.views.org import (
     MetroLineDetailView,
     MetroLineListView,
     MilitaryStatusListView,
+    SectorDetailView,
+    SectorListView,
     UserHistoricalTrainingView,
     UserOrganizationAssignmentView,
 )
@@ -27,6 +29,8 @@ urlpatterns = [
         DepartmentTrackDetailView.as_view(),
         name="department-tracks-detail",
     ),
+    path("admin/organization/sectors", SectorListView.as_view(), name="org-sectors"),
+    path("admin/organization/sectors/<int:item_id>", SectorDetailView.as_view(), name="org-sector-detail"),
     path("admin/organization/departments", DepartmentListView.as_view(), name="org-departments"),
     path("admin/organization/departments/<int:item_id>", DepartmentDetailView.as_view(), name="org-department-detail"),
     path("admin/organization/job-titles", JobTitleListView.as_view(), name="org-job-titles"),

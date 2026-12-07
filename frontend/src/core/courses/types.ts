@@ -227,6 +227,7 @@ export interface Course {
   coLecturers?: string[];
   assistants?: string[];
   targetJobTitles?: string[];
+  targetSectorIds?: number[];
   targetDepartmentIds?: number[];
   targetJobTitleIds?: number[];
   targetMetroLineIds?: number[];
@@ -461,6 +462,7 @@ export interface CourseBaselineSnapshot {
   coverColor?: string;
   thumbnail?: string;
   targetJobTitles?: string[];
+  targetSectorIds?: number[];
   targetDepartmentIds?: number[];
   targetJobTitleIds?: number[];
   targetMetroLineIds?: number[];

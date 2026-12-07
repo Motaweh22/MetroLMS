@@ -680,7 +680,9 @@ def _notify_eligible_trainees_on_publish(course: Course) -> int:
     from apps.communications.models import NotificationItem
     from shared.db import chunked_unique_values
 
-    active_trainees = User.objects.filter(role_id="trainee", status="Active").only("id", "metro_line_id")
+    active_trainees = User.objects.filter(role_id="trainee", status="Active").only(
+        "id", "metro_line_id", "registration_type"
+    )
     if access_mode == "all_trainees":
         recipients = list(active_trainees)
     else:
@@ -709,9 +711,13 @@ def _notify_eligible_trainees_on_publish(course: Course) -> int:
 
 
 def does_user_match_course_audience(user: User, course: Course) -> bool:
-    """Return True if user's dept, job title, metro line, or leadership title matches course audience targeting."""
-    from apps.courses.models import CourseAudienceLeadership
+    """Return True if user's sector, dept, job title, metro line, or leadership title matches course audience."""
+    if getattr(user, "registration_type", "internal_employee") == "external_training":
+        return False
 
+    from apps.courses.models import CourseAudienceLeadership, CourseAudienceSector
+
+    sector_ids = set(CourseAudienceSector.objects.filter(course=course).values_list("sector_id", flat=True))
     dept_ids = set(CourseAudienceDepartment.objects.filter(course=course).values_list("department_id", flat=True))
     job_ids = set(CourseAudienceJobTitle.objects.filter(course=course).values_list("job_title_id", flat=True))
     line_ids = set(CourseAudienceMetroLine.objects.filter(course=course).values_list("metro_line_id", flat=True))
@@ -719,11 +725,17 @@ def does_user_match_course_audience(user: User, course: Course) -> bool:
         CourseAudienceLeadership.objects.filter(course=course).values_list("leadership_title", flat=True)
     )
 
-    user_depts = set(UserOrganizationalDepartment.objects.filter(user=user).values_list("department_id", flat=True))
+    user_dept_links = list(
+        UserOrganizationalDepartment.objects.filter(user=user)
+        .select_related("department")
+        .values_list("department_id", "department__sector_id")
+    )
+    user_depts = {did for did, _ in user_dept_links if did is not None}
+    user_sectors = {sid for _, sid in user_dept_links if sid is not None}
     user_jobs = set(user.user_job_titles.values_list("job_title_id", flat=True))
     user_leadership = (getattr(user, "leadership_title", None) or "").strip()
 
-    if not dept_ids and not job_ids and not line_ids and not leadership_titles:
+    if not sector_ids and not dept_ids and not job_ids and not line_ids and not leadership_titles:
         has_user_org_profile = bool(user.metro_line_id or user_depts or user_jobs)
         return not has_user_org_profile
 
@@ -731,6 +743,8 @@ def does_user_match_course_audience(user: User, course: Course) -> bool:
     if leadership_titles and (not user_leadership or user_leadership not in leadership_titles):
         return False
     if line_ids and user.metro_line_id not in line_ids:
+        return False
+    if sector_ids and not (user_sectors & sector_ids):
         return False
     if dept_ids and not (user_depts & dept_ids):
         return False

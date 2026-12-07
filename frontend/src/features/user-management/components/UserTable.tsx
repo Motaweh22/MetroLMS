@@ -200,15 +200,24 @@ export const UserTable: React.FC<UserTableProps> = ({
                     </div>
                   </td>
 
-                  {/* Job Title and Department */}
+                  {/* Sector, Department and Job Title */}
                   <td className="py-3.5 px-4">
                     <div className="space-y-0.5">
-                      <div className="font-medium text-text text-xs sm:text-sm">
-                        {u.jobTitle || 'غير محدد'}
-                      </div>
-                      <div className="text-xs text-text-muted">
-                        {u.department || 'غير محدد'}
-                      </div>
+                      {u.registrationType === 'external_training' ? (
+                        <Badge variant="info" size="sm">
+                          متدرب خارجي
+                        </Badge>
+                      ) : (
+                        <>
+                          <div className="font-medium text-text text-xs sm:text-sm">
+                            {u.jobTitle || 'غير محدد'}
+                          </div>
+                          <div className="text-xs text-text-muted">
+                            {u.department || 'غير محدد'}
+                            {(u.sector || u.sectorNameAr) ? ` • ${u.sector || u.sectorNameAr}` : ''}
+                          </div>
+                        </>
+                      )}
                     </div>
                   </td>
 

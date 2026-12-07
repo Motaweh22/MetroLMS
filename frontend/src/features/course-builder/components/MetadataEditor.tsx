@@ -11,10 +11,6 @@ import { userManagementApi } from '@/features/user-management/services/userManag
 import { AudienceSelectionModal } from './AudienceSelectionModal';
 import { AudienceSectionCard } from './AudienceSectionCard';
 import { blockInvalidNumberKeys } from '@/core/utils/numericInput';
-import { DEFAULT_LEADERSHIP_TITLES } from '@/core/user-management/types';
-
-const DEFAULT_LEADERSHIP_TITLE_OPTIONS: Array<{ id: number; label: string }> =
-  DEFAULT_LEADERSHIP_TITLES.map((label, idx) => ({ id: idx + 1, label }));
 
 export interface MetadataEditorProps {
   course: Course;
@@ -278,28 +274,29 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
     }
   };
 
-  // --- Target Job Titles ---
-  const [orgDepartments, setOrgDepartments] = useState<Array<{ id: number; nameAr: string }>>([]);
+  // --- Target Audience Catalogs ---
+  const [orgSectors, setOrgSectors] = useState<Array<{ id: number; nameAr: string; isOfficialSector?: boolean }>>([]);
+  const [orgDepartments, setOrgDepartments] = useState<Array<{ id: number; nameAr: string; sectorNameAr?: string | null }>>([]);
   const [orgJobTitles, setOrgJobTitles] = useState<
     Array<{ id: number; nameAr: string; departmentId?: number | null }>
   >([]);
   const [orgMetroLines, setOrgMetroLines] = useState<Array<{ id: number; nameAr: string }>>([]);
-  const [orgLeadershipTitles, setOrgLeadershipTitles] = useState<Array<{ id: number; label: string }>>(
-    DEFAULT_LEADERSHIP_TITLE_OPTIONS
-  );
+  const [orgLeadershipTitles, setOrgLeadershipTitles] = useState<Array<{ id: number; label: string }>>([]);
   const [expandedAudience, setExpandedAudience] = useState<{
+    sectors: boolean;
     departments: boolean;
     jobTitles: boolean;
     metroLines: boolean;
     leadership: boolean;
   }>({
+    sectors: false,
     departments: false,
     jobTitles: false,
     metroLines: false,
     leadership: false,
   });
   const [activeAudienceModal, setActiveAudienceModal] = useState<
-    'departments' | 'jobTitles' | 'metroLines' | 'leadership' | null
+    'sectors' | 'departments' | 'jobTitles' | 'metroLines' | 'leadership' | null
   >(null);
 
   const toggleAudienceExpand = (key: keyof typeof expandedAudience) => {
@@ -309,20 +306,24 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
   useEffect(() => {
     let active = true;
     Promise.allSettled([
-      apiClient<{ departments?: Array<{ id: number; nameAr: string }> }>(
-        '/api/admin/organization/departments'
+      apiClient<{ sectors?: Array<{ id: number; nameAr: string; isOfficialSector?: boolean }> }>(
+        '/api/admin/organization/sectors?activeOnly=true'
+      ),
+      apiClient<{ departments?: Array<{ id: number; nameAr: string; sectorNameAr?: string | null }> }>(
+        '/api/admin/organization/departments?activeOnly=true'
       ),
       apiClient<{ jobTitles?: Array<{ id: number; nameAr: string; departmentId?: number | null }> }>(
-        '/api/admin/organization/job-titles'
+        '/api/admin/organization/job-titles?activeOnly=true'
       ),
       apiClient<{ metroLines?: Array<{ id: number; nameAr: string }> }>(
-        '/api/admin/organization/metro-lines'
+        '/api/admin/organization/metro-lines?activeOnly=true'
       ),
       apiClient<{ leadershipTitles?: Array<{ id: number; nameAr: string }> }>(
-        '/api/admin/organization/leadership-titles'
+        '/api/admin/organization/leadership-titles?activeOnly=true'
       ),
-    ]).then(([deptRes, jobRes, lineRes, leadershipRes]) => {
+    ]).then(([sectorRes, deptRes, jobRes, lineRes, leadershipRes]) => {
       if (!active) return;
+      if (sectorRes.status === 'fulfilled') setOrgSectors(sectorRes.value.sectors || []);
       if (deptRes.status === 'fulfilled') setOrgDepartments(deptRes.value.departments || []);
       if (jobRes.status === 'fulfilled') setOrgJobTitles(jobRes.value.jobTitles || []);
       if (lineRes.status === 'fulfilled') setOrgMetroLines(lineRes.value.metroLines || []);
@@ -330,7 +331,7 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
         const items = (leadershipRes.value.leadershipTitles || [])
           .filter((lt) => Boolean(lt.nameAr))
           .map((lt) => ({ id: Number(lt.id), label: lt.nameAr }));
-        if (items.length > 0) setOrgLeadershipTitles(items);
+        setOrgLeadershipTitles(items);
       }
     });
     return () => {
@@ -339,7 +340,7 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
   }, []);
 
   const handleSaveAudienceIds = (
-    field: 'targetDepartmentIds' | 'targetJobTitleIds' | 'targetMetroLineIds',
+    field: 'targetSectorIds' | 'targetDepartmentIds' | 'targetJobTitleIds' | 'targetMetroLineIds',
     nextIds: number[]
   ) => {
     if (field === 'targetJobTitleIds') {
@@ -350,6 +351,7 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
     handleFieldChange(field, nextIds);
   };
 
+  const sectorNameById = new Map(orgSectors.map((s) => [s.id, s.nameAr]));
   const deptNameById = new Map(orgDepartments.map((d) => [d.id, d.nameAr]));
   const jobNameById = new Map(orgJobTitles.map((j) => [j.id, j.nameAr]));
   const lineNameById = new Map(orgMetroLines.map((l) => [l.id, l.nameAr]));
@@ -808,9 +810,38 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
               </div>
             )}
 
-            {/* B. Target Departments / Sectors */}
+            {/* A. Target Sectors / Managing Director Grouping */}
             <AudienceSectionCard
-              title="القطاعات والإدارات المستهدفة"
+              title="القطاعات المستهدفة"
+              description="استهداف قطاع كامل أو مجموعة «يتبع العضو المنتدب» مباشرة"
+              summaryText={
+                (course.targetSectorIds || []).length > 0
+                  ? `${(course.targetSectorIds || []).length} قطاعاً محدداً`
+                  : 'لم يتم تحديد قطاعات'
+              }
+              hasSelection={(course.targetSectorIds || []).length > 0}
+              isExpanded={expandedAudience.sectors}
+              onToggleExpand={() => toggleAudienceExpand('sectors')}
+              onEdit={() => setActiveAudienceModal('sectors')}
+              toggleTestId="toggle-audience-sectors"
+              editTestId="edit-audience-sectors-btn"
+            >
+              {(course.targetSectorIds || []).length === 0 ? (
+                <p className="text-xs text-text-muted">لم يتم تحديد أي قطاع بعد.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {(course.targetSectorIds || []).map((id) => (
+                    <Badge key={id} variant="neutral" size="sm">
+                      {sectorNameById.get(id) || `#${id}`}
+                    </Badge>
+                  ))}
+                </div>
+              )}
+            </AudienceSectionCard>
+
+            {/* B. Target Departments */}
+            <AudienceSectionCard
+              title="الإدارات المستهدفة"
               description="تحديد القطاعات والإدارات التنظيمية المؤهلة للدورة"
               summaryText={
                 (course.targetDepartmentIds || []).length > 0
@@ -932,14 +963,33 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
           </div>
 
           <AudienceSelectionModal
+            isOpen={activeAudienceModal === 'sectors'}
+            title="تحديد القطاعات المستهدفة"
+            description="اختر القطاعات أو مجموعة «يتبع العضو المنتدب» المستهدفة لهذه الدورة."
+            items={orgSectors.map((s) => ({
+              id: s.id,
+              label: s.isOfficialSector === false ? `${s.nameAr} (مجموعة تنظيمية)` : s.nameAr,
+            }))}
+            selectedIds={course.targetSectorIds || []}
+            onSave={(nextIds) => handleSaveAudienceIds('targetSectorIds', nextIds)}
+            onClose={() => setActiveAudienceModal(null)}
+            searchPlaceholder="ابحث عن قطاع..."
+            dataTestId="audience-sectors-modal"
+          />
+
+          <AudienceSelectionModal
             isOpen={activeAudienceModal === 'departments'}
-            title="تحديد القطاعات والإدارات المستهدفة"
-            description="اختر الإدارات والقطاعات التي يحق لمنتسبيها رؤية هذه الدورة."
-            items={orgDepartments.map((d) => ({ id: d.id, label: d.nameAr }))}
+            title="تحديد الإدارات المستهدفة"
+            description="اختر الإدارات التي يحق لمنتسبيها رؤية هذه الدورة."
+            items={orgDepartments.map((d) => ({
+              id: d.id,
+              label: d.nameAr,
+              subtitle: d.sectorNameAr || undefined,
+            }))}
             selectedIds={course.targetDepartmentIds || []}
             onSave={(nextIds) => handleSaveAudienceIds('targetDepartmentIds', nextIds)}
             onClose={() => setActiveAudienceModal(null)}
-            searchPlaceholder="ابحث عن قطاع أو إدارة..."
+            searchPlaceholder="ابحث عن إدارة..."
             dataTestId="audience-departments-modal"
           />
 
