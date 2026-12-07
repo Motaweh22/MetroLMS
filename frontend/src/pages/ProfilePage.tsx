@@ -127,7 +127,7 @@ export const ProfilePage: React.FC = () => {
                   <Badge variant={getRoleBadgeVariant(profileData.user.role)} className="text-xs font-bold px-3 py-1">
                     {getRoleLabel(profileData.user.role)}
                   </Badge>
-                  <Badge variant="neutral" className="text-xs font-mono">
+                  <Badge variant="neutral" className="text-xs font-semibold tabular-nums">
                     {profileData.user.id}
                   </Badge>
                 </div>
@@ -139,7 +139,10 @@ export const ProfilePage: React.FC = () => {
                   <span className="text-xs text-text-muted font-medium block mb-1">
                     الاسم بالإنجليزية
                   </span>
-                  <span className="text-sm font-semibold text-text-heading dir-ltr text-right block">
+                  <span
+                    dir={profileData.user.nameEn ? 'ltr' : 'rtl'}
+                    className="text-sm font-semibold text-text-heading text-right block"
+                  >
                     {profileData.user.nameEn || 'غير مسجل'}
                   </span>
                 </div>
@@ -148,7 +151,10 @@ export const ProfilePage: React.FC = () => {
                   <span className="text-xs text-text-muted font-medium block mb-1">
                     رقم الهاتف
                   </span>
-                  <span className="text-sm font-semibold text-text-heading dir-ltr text-right block">
+                  <span
+                    dir={profileData.user.phoneE164 ? 'ltr' : 'rtl'}
+                    className="text-sm font-semibold text-text-heading tabular-nums text-right block"
+                  >
                     {profileData.user.phoneE164 || 'غير مسجل'}
                   </span>
                 </div>
@@ -157,7 +163,10 @@ export const ProfilePage: React.FC = () => {
                   <span className="text-xs text-text-muted font-medium block mb-1">
                     البريد الإلكتروني المهني
                   </span>
-                  <span className="text-sm font-semibold text-text-heading dir-ltr text-right block">
+                  <span
+                    dir={profileData.user.email ? 'ltr' : 'rtl'}
+                    className="text-sm font-semibold text-text-heading text-right block"
+                  >
                     {profileData.user.email || 'غير مسجل'}
                   </span>
                 </div>
@@ -166,7 +175,10 @@ export const ProfilePage: React.FC = () => {
                   <span className="text-xs text-text-muted font-medium block mb-1">
                     الرقم الوظيفي
                   </span>
-                  <span className="text-sm font-semibold text-text-heading dir-ltr text-right block font-mono">
+                  <span
+                    dir={profileData.user.employeeNumber ? 'ltr' : 'rtl'}
+                    className="text-sm font-semibold text-text-heading tabular-nums text-right block"
+                  >
                     {profileData.user.employeeNumber || 'غير مسجل'}
                   </span>
                 </div>
@@ -174,7 +186,10 @@ export const ProfilePage: React.FC = () => {
                   <span className="text-xs text-text-muted font-medium block mb-1">
                     الرقم القومي
                   </span>
-                  <span className="text-sm font-semibold text-text-heading dir-ltr text-right block">
+                  <span
+                    dir={profileData.user.nationalId ? 'ltr' : 'rtl'}
+                    className="text-sm font-semibold text-text-heading tabular-nums text-right block"
+                  >
                     {profileData.user.nationalId || 'غير مسجل'}
                   </span>
                 </div>
@@ -183,7 +198,10 @@ export const ProfilePage: React.FC = () => {
                   <span className="text-xs text-text-muted font-medium block mb-1">
                     تاريخ الميلاد
                   </span>
-                  <span className="text-sm font-semibold text-text-heading dir-ltr text-right block">
+                  <span
+                    dir={profileData.user.dateOfBirth ? 'ltr' : 'rtl'}
+                    className="text-sm font-semibold text-text-heading tabular-nums text-right block"
+                  >
                     {profileData.user.dateOfBirth || 'غير مسجل'}
                   </span>
                 </div>
@@ -257,7 +275,10 @@ export const ProfilePage: React.FC = () => {
                   <span className="text-xs text-text-muted font-medium block mb-1">
                     تاريخ التعيين
                   </span>
-                  <span className="text-sm font-semibold text-text-heading dir-ltr text-right block">
+                  <span
+                    dir={profileData.user.appointmentDate ? 'ltr' : 'rtl'}
+                    className="text-sm font-semibold text-text-heading tabular-nums text-right block"
+                  >
                     {profileData.user.appointmentDate || 'غير مسجل'}
                   </span>
                 </div>
@@ -266,7 +287,10 @@ export const ProfilePage: React.FC = () => {
                   <span className="text-xs text-text-muted font-medium block mb-1">
                     تاريخ انتهاء الخدمة
                   </span>
-                  <span className="text-sm font-semibold text-text-heading dir-ltr text-right block">
+                  <span
+                    dir={profileData.user.serviceEndDate ? 'ltr' : 'rtl'}
+                    className="text-sm font-semibold text-text-heading tabular-nums text-right block"
+                  >
                     {profileData.user.serviceEndDate || 'على رأس العمل'}
                   </span>
                 </div>
