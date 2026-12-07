@@ -586,15 +586,14 @@ class LecturerCourseDraftView(APIView):
                 else None,
             )
             _purge_unreferenced_course_media(previous_draft_asset_ids)
-            if course.lifecycle_status == "Draft" or request.user.role_id in {"developer", "super_admin", "admin"}:
+            if course.lifecycle_status == "Draft":
                 update_fields = ["updated_at"]
-                if course.lifecycle_status == "Draft":
-                    new_desc = request.data.get("description")
-                    course.title = draft.title_snapshot
-                    update_fields.append("title")
-                    if new_desc is not None:
-                        course.description = str(new_desc)
-                        update_fields.append("description")
+                new_desc = request.data.get("description")
+                course.title = draft.title_snapshot
+                update_fields.append("title")
+                if new_desc is not None:
+                    course.description = str(new_desc)
+                    update_fields.append("description")
                 if "level" in request.data and request.data.get("level") is not None:
                     course.level = str(request.data.get("level"))[:32]
                     update_fields.append("level")
@@ -628,28 +627,31 @@ class LecturerCourseDraftView(APIView):
                 if "externalResources" in request.data and isinstance(request.data.get("externalResources"), list):
                     course.external_resources_json = request.data.get("externalResources")
                     update_fields.append("external_resources_json")
-                if request.user.role_id in {"developer", "super_admin", "admin"}:
-                    if "lecturerId" in request.data and str(request.data.get("lecturerId") or "").isdigit():
-                        from apps.identity.models import User as IdentityUser
-
-                        new_lect = IdentityUser.objects.filter(pk=int(request.data["lecturerId"])).first()
-                        if new_lect is not None:
-                            course.primary_lecturer = new_lect
-                            update_fields.append("primary_lecturer")
-                    if "coLecturers" in request.data and isinstance(request.data.get("coLecturers"), list):
-                        from apps.courses.models import CourseAssistantLecturer
-                        from apps.identity.models import User as IdentityUser
-
-                        co_ids = [int(x) for x in request.data["coLecturers"] if str(x).isdigit()]
-                        valid_co_ids = list(
-                            IdentityUser.objects.filter(pk__in=co_ids)
-                            .exclude(pk=course.primary_lecturer_id)
-                            .values_list("id", flat=True)
-                        )
-                        CourseAssistantLecturer.objects.filter(course=course).delete()
-                        for uid in valid_co_ids:
-                            CourseAssistantLecturer.objects.get_or_create(course=course, user_id=uid)
                 course.save(update_fields=list(dict.fromkeys(update_fields)))
+            if request.user.role_id in {"developer", "super_admin", "admin"}:
+                staff_update_fields: list[str] = []
+                if "lecturerId" in request.data and str(request.data.get("lecturerId") or "").isdigit():
+                    from apps.identity.models import User as IdentityUser
+
+                    new_lect = IdentityUser.objects.filter(pk=int(request.data["lecturerId"])).first()
+                    if new_lect is not None:
+                        course.primary_lecturer = new_lect
+                        staff_update_fields.append("primary_lecturer")
+                if "coLecturers" in request.data and isinstance(request.data.get("coLecturers"), list):
+                    from apps.courses.models import CourseAssistantLecturer
+                    from apps.identity.models import User as IdentityUser
+
+                    co_ids = [int(x) for x in request.data["coLecturers"] if str(x).isdigit()]
+                    valid_co_ids = list(
+                        IdentityUser.objects.filter(pk__in=co_ids)
+                        .exclude(pk=course.primary_lecturer_id)
+                        .values_list("id", flat=True)
+                    )
+                    CourseAssistantLecturer.objects.filter(course=course).delete()
+                    for uid in valid_co_ids:
+                        CourseAssistantLecturer.objects.get_or_create(course=course, user_id=uid)
+                if staff_update_fields:
+                    course.save(update_fields=list(dict.fromkeys(["updated_at", *staff_update_fields])))
             _sync_course_audience(course, request.data)
             _sync_course_whatsapp_contacts(course, request.data)
         except CourseDomainError as exc:

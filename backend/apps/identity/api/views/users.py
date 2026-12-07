@@ -542,6 +542,7 @@ class AdminUserListView(APIView):
                 status.HTTP_400_BAD_REQUEST,
             )
 
+        sector_id = _safe_pk(request.data.get("sectorId")) if registration_type != "external_training" else None
         dept_id = _safe_pk(request.data.get("departmentId")) if registration_type != "external_training" else None
         job_id = _safe_pk(request.data.get("jobTitleId")) if registration_type != "external_training" else None
         dept_name = "" if registration_type == "external_training" else str(request.data.get("department") or "").strip()
@@ -598,6 +599,7 @@ class AdminUserListView(APIView):
                     job_name=job_name,
                     dept_id=dept_id,
                     job_id=job_id,
+                    sector_id=sector_id,
                     replace_existing=False,
                 )
 
@@ -772,6 +774,12 @@ class AdminUserDeleteView(APIView):
                     target.metro_line = line_obj
             if "leadershipTitle" in data:
                 target.leadership_title = str(data.get("leadershipTitle") or "").strip() or None
+            if old_reg_type == "external_training" and target.metro_line is None:
+                return error_response(
+                    "VALIDATION_ERROR",
+                    "يرجى تحديد خط المترو عند تحويل الحساب إلى موظف داخلي.",
+                    status.HTTP_400_BAD_REQUEST,
+                )
 
         if "employeeNumber" in data or "employee_number" in data or "employeeId" in data:
             raw_emp = (
@@ -857,12 +865,14 @@ class AdminUserDeleteView(APIView):
                     .first()
                 )
                 job_name = existing_job.job_title.name_ar if existing_job and existing_job.job_title else ""
+            sector_id_val = _safe_pk(data.get("sectorId")) if "sectorId" in data else None
             _assign_user_department_and_job(
                 user=target,
                 dept_name=dept_name,
                 job_name=job_name,
                 dept_id=dept_id_val,
                 job_id=job_id_val,
+                sector_id=sector_id_val,
                 replace_existing=True,
             )
 

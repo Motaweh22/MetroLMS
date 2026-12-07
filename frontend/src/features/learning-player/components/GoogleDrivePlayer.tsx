@@ -126,6 +126,10 @@ export const GoogleDrivePlayer: React.FC<GoogleDrivePlayerProps> = ({
 
   const lastSyncedSecondsRef = useRef(initialElapsedSeconds);
 
+  useEffect(() => {
+    lastSyncedSecondsRef.current = initialElapsedSeconds;
+  }, [itemId, initialElapsedSeconds]);
+
   // Background progress sync helper to persist accumulated eligible time without touching playback positions
   const effectiveReadOnly = previewMode || isReadOnly;
 

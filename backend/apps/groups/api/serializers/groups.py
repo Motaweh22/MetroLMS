@@ -2,7 +2,19 @@
 from __future__ import annotations
 
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework import serializers
+
+
+def _is_iso_deadline_expired(raw_iso: str | None) -> bool | None:
+    if not raw_iso:
+        return None
+    dt = parse_datetime(str(raw_iso))
+    if dt is None:
+        return None
+    if timezone.is_naive(dt):
+        dt = timezone.make_aware(dt, timezone.get_current_timezone())
+    return dt <= timezone.now()
 
 from apps.groups.models import (
     GroupAssistantAssignment,
@@ -498,6 +510,34 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
             course_stats[cid] = {"started": 0, "completed": 0, "pct_sum": 0, "total_lessons": default_tot}
         core_course_ids = [int(c["courseId"]) for c in courses if c.get("courseRole") != "reminder" and str(c["courseId"]).isdigit()]
 
+        from apps.organization.models import UserJobTitle, UserOrganizationalDepartment
+
+        member_user_ids = [m.user_id for m in memberships]
+        m_dept_map: dict[int, str] = {}
+        m_sector_map: dict[int, str] = {}
+        m_job_map: dict[int, str] = {}
+        if member_user_ids:
+            for dl in (
+                UserOrganizationalDepartment.objects.filter(user_id__in=member_user_ids)
+                .select_related("department", "department__sector")
+                .order_by("id")
+            ):
+                if dl.user_id not in m_dept_map and dl.department is not None:
+                    m_dept_map[dl.user_id] = dl.department.name_ar
+                    if dl.department.sector is not None:
+                        m_sector_map[dl.user_id] = dl.department.sector.name_ar
+            for jl in (
+                UserJobTitle.objects.filter(user_id__in=member_user_ids)
+                .select_related("job_title", "department", "department__sector")
+                .order_by("id")
+            ):
+                if jl.user_id not in m_job_map and jl.job_title is not None:
+                    m_job_map[jl.user_id] = jl.job_title.name_ar
+                if jl.user_id not in m_dept_map and jl.department is not None:
+                    m_dept_map[jl.user_id] = jl.department.name_ar
+                    if jl.department.sector is not None:
+                        m_sector_map[jl.user_id] = jl.department.sector.name_ar
+
         for m in memberships:
             started_c = 0
             completed_c = 0
@@ -585,34 +625,6 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
                         "reasonAr": f"متبقي {days_rem} يوم على انتهاء المهلة",
                     }
 
-            from apps.organization.models import UserJobTitle, UserOrganizationalDepartment
-
-            member_user_ids = [m.user_id for m in memberships]
-            m_dept_map: dict[int, str] = {}
-            m_sector_map: dict[int, str] = {}
-            m_job_map: dict[int, str] = {}
-            if member_user_ids:
-                for dl in (
-                    UserOrganizationalDepartment.objects.filter(user_id__in=member_user_ids)
-                    .select_related("department", "department__sector")
-                    .order_by("id")
-                ):
-                    if dl.user_id not in m_dept_map and dl.department is not None:
-                        m_dept_map[dl.user_id] = dl.department.name_ar
-                        if dl.department.sector is not None:
-                            m_sector_map[dl.user_id] = dl.department.sector.name_ar
-                for jl in (
-                    UserJobTitle.objects.filter(user_id__in=member_user_ids)
-                    .select_related("job_title", "department", "department__sector")
-                    .order_by("id")
-                ):
-                    if jl.user_id not in m_job_map and jl.job_title is not None:
-                        m_job_map[jl.user_id] = jl.job_title.name_ar
-                    if jl.user_id not in m_dept_map and jl.department is not None:
-                        m_dept_map[jl.user_id] = jl.department.name_ar
-                        if jl.department.sector is not None:
-                            m_sector_map[jl.user_id] = jl.department.sector.name_ar
-
             is_ext_member = getattr(m.user, "registration_type", "internal_employee") == "external_training"
             trainee_metrics.append(
                 {
@@ -693,8 +705,8 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
                         "isExpired": bool(
                             obj.is_archived
                             or (
-                                (parse_datetime(c["customDeadlineDateTime"]) <= timezone.now())
-                                if c.get("customDeadlineDateTime") and parse_datetime(c["customDeadlineDateTime"])
+                                _is_iso_deadline_expired(c.get("customDeadlineDateTime"))
+                                if _is_iso_deadline_expired(c.get("customDeadlineDateTime")) is not None
                                 else is_deadline_passed
                             )
                         ),

@@ -271,11 +271,13 @@ def inspect_catalog_dependencies(catalog: str, item_id: int, *, actor: User) -> 
         CourseAudienceJobTitle,
         CourseAudienceLeadership,
         CourseAudienceMetroLine,
+        CourseAudienceSector,
     )
 
     users_payload: list[dict] = []
     job_titles_payload: list[dict] = []
     courses_payload: list[dict] = []
+    departments_count = 0
 
     if catalog == "departments":
         user_ids = set(UserOrganizationalDepartment.objects.filter(department=obj).values_list("user_id", flat=True))
@@ -342,8 +344,32 @@ def inspect_catalog_dependencies(catalog: str, item_id: int, *, actor: User) -> 
             for c in Course.objects.filter(pk__in=course_ids).order_by("id")
         ]
 
+    elif catalog == "sectors":
+        dept_ids = list(OrganizationalDepartment.objects.filter(sector=obj).values_list("id", flat=True))
+        departments_count = len(dept_ids)
+        if dept_ids:
+            user_ids = set(
+                UserOrganizationalDepartment.objects.filter(department_id__in=dept_ids).values_list("user_id", flat=True)
+            )
+            user_ids |= set(
+                UserJobTitle.objects.filter(department_id__in=dept_ids).values_list("user_id", flat=True)
+            )
+            users_payload = _serialize_linked_users(User.objects.filter(pk__in=user_ids), actor=actor)
+        course_ids = list(
+            CourseAudienceSector.objects.filter(sector=obj).values_list("course_id", flat=True)
+        )
+        courses_payload = [
+            {"id": c.id, "title": c.title, "lifecycleStatus": c.lifecycle_status}
+            for c in Course.objects.filter(pk__in=course_ids).order_by("id")
+        ]
+
     has_protected = any(not u["canModify"] for u in users_payload)
-    can_delete_directly = not users_payload and not job_titles_payload and not courses_payload
+    can_delete_directly = (
+        not users_payload
+        and not job_titles_payload
+        and not courses_payload
+        and departments_count == 0
+    )
     return {
         "catalog": catalog,
         "item": {
@@ -351,7 +377,8 @@ def inspect_catalog_dependencies(catalog: str, item_id: int, *, actor: User) -> 
             "nameAr": obj.name_ar,
             "nameEn": getattr(obj, "name_en", None),
         },
-        "supportsUnassign": catalog != "metro-lines",
+        "supportsUnassign": catalog not in {"metro-lines", "sectors"},
+        "departmentsCount": departments_count,
         "users": users_payload,
         "jobTitles": job_titles_payload,
         "courses": courses_payload,
@@ -401,6 +428,7 @@ def resolve_catalog_dependencies(
         CourseAudienceJobTitle,
         CourseAudienceLeadership,
         CourseAudienceMetroLine,
+        CourseAudienceSector,
     )
     from apps.governance.services.governance_service import record_audit_log
     from apps.learning.services.learning_service import reconcile_user_enrollments_on_org_change
@@ -612,6 +640,15 @@ def resolve_catalog_dependencies(
             if course_action == "replace" and course_repl_obj is not None:
                 for cid in cids:
                     CourseAudienceMetroLine.objects.get_or_create(course_id=cid, metro_line=course_repl_obj)
+        elif catalog == "sectors":
+            qs = CourseAudienceSector.objects.filter(sector=obj)
+            if course_ids:
+                qs = qs.filter(course_id__in=course_ids)
+            cids = list(qs.values_list("course_id", flat=True))
+            updated_courses_count = qs.delete()[0]
+            if course_action == "replace" and course_repl_obj is not None:
+                for cid in cids:
+                    CourseAudienceSector.objects.get_or_create(course_id=cid, sector=course_repl_obj)
 
     deleted = False
     delete_blocked_reason: str | None = None
@@ -627,6 +664,16 @@ def resolve_catalog_dependencies(
                             "لا تزال هذه الصفة القيادية مرتبطة بمستخدمين أو مقررات قائمة."
                         )
                     obj.delete()
+                elif catalog == "sectors":
+                    if OrganizationalDepartment.objects.filter(sector=obj).exists():
+                        raise OrganizationConflictError(
+                            "لا يمكن حذف القطاع لوجود إدارات مرتبطة به؛ يرجى نقل الإدارات إلى قطاع آخر أولاً."
+                        )
+                    if CourseAudienceSector.objects.filter(sector=obj).exists():
+                        raise OrganizationConflictError(
+                            "لا يزال هذا القطاع مرتبطاً باستهداف دورات تدريبية قائمة."
+                        )
+                    delete_catalog_record(obj)
                 else:
                     delete_catalog_record(obj)
                 deleted = True

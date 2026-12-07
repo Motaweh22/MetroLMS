@@ -471,11 +471,7 @@ class LessonActivityView(APIView):
                 lesson_item_id=lesson_id_int,
                 last_position_seconds=_safe_non_neg_int(request.data.get("lastPositionSeconds", 0)),
                 furthest_watched_seconds=_safe_non_neg_int(request.data.get("furthestWatchedSeconds", 0)),
-                eligible_delta_seconds=_safe_non_neg_int(
-                    request.data.get("eligibleDeltaSeconds")
-                    if request.data.get("eligibleDeltaSeconds") is not None
-                    else request.data.get("eligibleViewingSeconds", 0)
-                ),
+                eligible_delta_seconds=_safe_non_neg_int(request.data.get("eligibleDeltaSeconds", 0)),
                 increment_watch_count=bool(request.data.get("incrementWatchCount", False)),
             )
         except LearningDomainError as exc:

@@ -230,17 +230,37 @@ class AdminGroupDetailView(APIView):
             group.deadline_datetime = parse_datetime(raw_dl) if isinstance(raw_dl, str) and raw_dl else None
         if "enrollmentPolicy" in request.data:
             raw_ep = str(request.data.get("enrollmentPolicy") or "").strip()
-            if raw_ep in {"open", "approval_required", "invite_only"}:
+            if raw_ep in {"open", "approval_required", "invite_only", "closed"}:
                 group.enrollment_policy = raw_ep
         if "maxTrainees" in request.data:
             raw_max = request.data.get("maxTrainees")
-            try:
-                group.max_trainees = int(raw_max) if raw_max not in (None, "") else None
-            except (TypeError, ValueError):
-                pass
+            if raw_max in (None, ""):
+                group.max_trainees = None
+            else:
+                try:
+                    parsed_max = int(raw_max)
+                except (TypeError, ValueError):
+                    return error_response(
+                        "VALIDATION_ERROR",
+                        "الحد الأقصى للمتدربين يجب أن يكون رقماً صحيحاً.",
+                        status.HTTP_400_BAD_REQUEST,
+                    )
+                if parsed_max < 1:
+                    return error_response(
+                        "VALIDATION_ERROR",
+                        "الحد الأقصى للمتدربين يجب أن يكون 1 على الأقل.",
+                        status.HTTP_400_BAD_REQUEST,
+                    )
+                group.max_trainees = parsed_max
         if "postDeadlinePolicy" in request.data:
             raw_pdp = str(request.data.get("postDeadlinePolicy") or "").strip()
             if raw_pdp:
+                if raw_pdp not in {"keep_no_cert", "hide", "lock_access"}:
+                    return error_response(
+                        "VALIDATION_ERROR",
+                        "سياسة ما بعد انتهاء المهلة غير مدعومة.",
+                        status.HTTP_400_BAD_REQUEST,
+                    )
                 group.post_deadline_policy = raw_pdp
         if "autoRenewalEnabled" in request.data or "renewalSchedule" in request.data or "intervalDays" in request.data:
             auto_renewal, interval = _extract_renewal_fields(request.data)
@@ -1046,10 +1066,13 @@ class AdminGroupCoursesView(APIView):
                         raw_cs = item.get("customStartDateTime")
                         raw_cd = item.get("customDeadlineDateTime")
                         raw_cp = item.get("customPostDeadlinePolicy")
+                        clean_cp = str(raw_cp).strip() if isinstance(raw_cp, str) and raw_cp.strip() else None
+                        if clean_cp is not None and clean_cp not in {"keep_no_cert", "hide", "lock_access"}:
+                            clean_cp = None
                         overrides_by_cid[cid_int] = {
                             "custom_start_datetime": parse_datetime(raw_cs) if isinstance(raw_cs, str) and raw_cs else None,
                             "custom_deadline_datetime": parse_datetime(raw_cd) if isinstance(raw_cd, str) and raw_cd else None,
-                            "custom_post_deadline_policy": str(raw_cp).strip() if isinstance(raw_cp, str) and raw_cp.strip() else None,
+                            "custom_post_deadline_policy": clean_cp,
                         }
 
         unique_ids = list(dict.fromkeys(raw_ids))
