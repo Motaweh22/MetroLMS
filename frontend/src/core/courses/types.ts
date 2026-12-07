@@ -221,7 +221,9 @@ export interface Course {
   coverType?: 'image' | 'color' | 'default';
   coverColor?: string;
   lecturerId: string | null;
+  primaryLecturerId?: number | string | null;
   lecturerName: string;
+  lecturerPhone?: string | null;
   coLecturers?: string[];
   assistants?: string[];
   targetJobTitles?: string[];
@@ -538,7 +540,9 @@ export interface ReviewQueueItemDTO {
   coverType?: 'image' | 'color' | 'default';
   coverColor?: string;
   lecturerId: string | null;
+  primaryLecturerId?: number | string | null;
   lecturerName: string;
+  lecturerPhone?: string | null;
   submittedAt?: string | null;
   submissionType: 'new' | 'update';
   status: CourseStatus;

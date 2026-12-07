@@ -113,13 +113,16 @@ export function useWhatsAppContacts(config: WhatsAppContextConfig): UseWhatsAppC
         }
 
         // Priority B: If no configured contacts, resolve from real course lecturerPhone (or Vitest lookup)
-        if (resolved.length === 0 && course.lecturerId) {
-          const directLecturerPhone = (course as { lecturerPhone?: string | null }).lecturerPhone;
+        if (resolved.length === 0) {
+          const effectiveLecturerId =
+            course.lecturerId ||
+            (course.primaryLecturerId != null ? String(course.primaryLecturerId) : undefined);
+          const directLecturerPhone = course.lecturerPhone;
           if (directLecturerPhone) {
             const clean = cleanPhoneNumber(directLecturerPhone);
             if (clean) {
               resolved.push({
-                id: course.lecturerId,
+                id: effectiveLecturerId || 'primary_lecturer',
                 name: course.lecturerName || 'محاضر المقرر',
                 role: 'محاضر المقرر',
                 number: clean,
@@ -130,8 +133,8 @@ export function useWhatsAppContacts(config: WhatsAppContextConfig): UseWhatsAppC
             }
           }
           const testLookup = getTestUserLookup();
-          if (resolved.length === 0 && testLookup) {
-            const lecturerIds = [course.lecturerId, ...(course.coLecturers || [])];
+          if (resolved.length === 0 && testLookup && effectiveLecturerId) {
+            const lecturerIds = [effectiveLecturerId, ...(course.coLecturers || [])];
             for (const lid of lecturerIds) {
               const lectUser = testLookup(lid);
               if (lectUser && lectUser.phone && lectUser.role !== 'developer') {

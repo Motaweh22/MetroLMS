@@ -59,9 +59,9 @@ class GroupRenewalCycleSerializer(serializers.ModelSerializer):
                     else "core"
                 ),
                 "order": idx + 1,
-                "customStartDateTime": None,
-                "customDeadlineDateTime": None,
-                "customPostDeadlinePolicy": None,
+                "customStartDateTime": a.custom_start_datetime.isoformat() if a.custom_start_datetime else None,
+                "customDeadlineDateTime": a.custom_deadline_datetime.isoformat() if a.custom_deadline_datetime else None,
+                "customPostDeadlinePolicy": a.custom_post_deadline_policy or None,
             }
             for idx, a in enumerate(assignments)
         ]
@@ -112,6 +112,7 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
             "isArchived",
             "autoRenewalEnabled",
             "intervalDays",
+            "startDateTime",
             "deadlineDateTime",
             "nextScheduledRenewalDate",
             "operationalStatus",
@@ -141,6 +142,14 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
             "summary",
         ]
 
+    def get_startDateTime(self, obj: TrainingGroup) -> str | None:
+        cycle = self._get_active_cycle(obj)
+        if cycle is not None and cycle.start_datetime is not None:
+            return cycle.start_datetime.isoformat()
+        if getattr(obj, "start_datetime", None) is not None:
+            return obj.start_datetime.isoformat()
+        return None
+
     def get_operationalStatus(self, obj: TrainingGroup) -> str:
         if obj.is_archived:
             return "expired"
@@ -152,17 +161,17 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
         return "archived" if obj.is_archived else "active"
 
     def get_enrollmentPolicy(self, obj: TrainingGroup) -> str:
-        return "approval_required"
+        return getattr(obj, "enrollment_policy", None) or "approval_required"
 
     def get_isEnrollmentOpen(self, obj: TrainingGroup) -> bool:
         qr = getattr(obj, "qr_code", None)
         return bool(qr.is_enabled) if qr is not None else True
 
     def get_maxTrainees(self, obj: TrainingGroup):
-        return None
+        return getattr(obj, "max_trainees", None)
 
     def get_postDeadlinePolicy(self, obj: TrainingGroup) -> str:
-        return "keep_no_cert"
+        return getattr(obj, "post_deadline_policy", None) or "keep_no_cert"
 
     def _get_memberships(self, obj: TrainingGroup) -> list:
         if not hasattr(obj, "_ser_memberships"):
@@ -287,22 +296,64 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
                     if (getattr(a, "course_role", "core") == "reminder" or a.course.course_type == "reminder")
                     else "core"
                 ),
+                "customStartDateTime": a.custom_start_datetime.isoformat() if a.custom_start_datetime else None,
+                "customDeadlineDateTime": a.custom_deadline_datetime.isoformat() if a.custom_deadline_datetime else None,
+                "customPostDeadlinePolicy": a.custom_post_deadline_policy or None,
             }
             for a in assignments
         ]
         return obj._ser_courses
 
     def get_instructors(self, obj: TrainingGroup) -> list[dict]:
+        import re as _re
+        from apps.organization.models import UserDepartment, UserJobTitle
+
         rows = self._get_assistants(obj)
-        return [
-            {
-                "userId": str(r.user_id),
-                "name": r.user.full_name,
-                "phone": r.user.phone_e164 if getattr(r.user, "role_id", None) != "developer" else None,
-                "instructorRole": "primary" if r.assignment_role == "primary" else "assistant",
-            }
-            for r in rows
-        ]
+        user_ids = [r.user_id for r in rows]
+        dept_map: dict[int, str] = {}
+        job_map: dict[int, str] = {}
+        if user_ids:
+            for link in (
+                UserDepartment.objects.filter(user_id__in=user_ids)
+                .select_related("department")
+                .order_by("id")
+            ):
+                if link.user_id not in dept_map and link.department is not None:
+                    dept_map[link.user_id] = link.department.name_ar
+            for jlink in (
+                UserJobTitle.objects.filter(user_id__in=user_ids)
+                .select_related("job_title", "department")
+                .order_by("id")
+            ):
+                if jlink.user_id not in job_map and jlink.job_title is not None:
+                    job_map[jlink.user_id] = jlink.job_title.name_ar
+                if jlink.user_id not in dept_map and jlink.department is not None:
+                    dept_map[jlink.user_id] = jlink.department.name_ar
+
+        result: list[dict] = []
+        for r in rows:
+            is_dev = getattr(r.user, "role_id", None) == "developer"
+            raw_phone = None if is_dev else getattr(r.user, "phone_e164", None)
+            digits = _re.sub(r"\D+", "", raw_phone or "")
+            if digits.startswith("0") and len(digits) == 11:
+                digits = f"20{digits[1:]}"
+            clean_phone = digits if len(digits) >= 8 else None
+            is_primary = r.assignment_role == "primary"
+            result.append(
+                {
+                    "userId": str(r.user_id),
+                    "name": r.user.full_name,
+                    "phone": raw_phone,
+                    "cleanPhone": clean_phone,
+                    "displayPhone": raw_phone,
+                    "isPhoneValid": bool(clean_phone),
+                    "instructorRole": "primary" if is_primary else "assistant",
+                    "roleLabelAr": "المحاضر الأساسي" if is_primary else "المحاضر المساعد",
+                    "jobTitle": job_map.get(r.user_id, ""),
+                    "department": dept_map.get(r.user_id, ""),
+                }
+            )
+        return result
 
     def get_resources(self, obj: TrainingGroup) -> list[dict]:
         return GroupResourceSerializer(obj.resources.all().order_by("id"), many=True).data
@@ -605,11 +656,31 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
                     "completedCount": course_stats.get(int(c["courseId"]), {}).get("completed", 0),
                     "timeRemainingText": "منتهية الصلاحية" if (obj.is_archived or is_deadline_passed) else "متاحة",
                     "effective": {
-                        "hasDeadlineOverride": False,
-                        "isExpired": bool(obj.is_archived or is_deadline_passed),
-                        "effectivePostDeadlinePolicy": "keep_no_cert",
-                        "postDeadlinePolicy": "keep_no_cert",
-                        "deadlineDateTime": obj.deadline_datetime.isoformat() if obj.deadline_datetime else None,
+                        "hasStartOverride": bool(c.get("customStartDateTime")),
+                        "hasDeadlineOverride": bool(c.get("customDeadlineDateTime")),
+                        "isExpired": bool(
+                            obj.is_archived
+                            or (
+                                (parse_datetime(c["customDeadlineDateTime"]) <= timezone.now())
+                                if c.get("customDeadlineDateTime") and parse_datetime(c["customDeadlineDateTime"])
+                                else is_deadline_passed
+                            )
+                        ),
+                        "effectivePostDeadlinePolicy": (
+                            c.get("customPostDeadlinePolicy")
+                            or getattr(obj, "post_deadline_policy", None)
+                            or "keep_no_cert"
+                        ),
+                        "postDeadlinePolicy": (
+                            c.get("customPostDeadlinePolicy")
+                            or getattr(obj, "post_deadline_policy", None)
+                            or "keep_no_cert"
+                        ),
+                        "startDateTime": c.get("customStartDateTime") or self.get_startDateTime(obj),
+                        "deadlineDateTime": (
+                            c.get("customDeadlineDateTime")
+                            or (obj.deadline_datetime.isoformat() if obj.deadline_datetime else None)
+                        ),
                     },
                 }
                 for idx, c in enumerate(courses)

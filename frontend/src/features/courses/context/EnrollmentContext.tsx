@@ -124,7 +124,13 @@ export const EnrollmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     [isCurrentSessionState, enrollments]
   );
   const activeEnrolledCourseIds = useMemo(() => {
-    return activeEnrollments.map((e) => e.courseId.toLowerCase());
+    return activeEnrollments
+      .filter((e) => {
+        const record = e as { hasActiveAccess?: boolean; isExpired?: boolean };
+        return record.hasActiveAccess !== false && !record.isExpired;
+      })
+      .map((e) => String(e.courseId ?? '').toLowerCase())
+      .filter(Boolean);
   }, [activeEnrollments]);
   const activeError = isCurrentSessionState ? error : null;
   const activeIsLoading = isCurrentSessionState ? isLoading : Boolean(isAuthenticated && user?.role === 'user');
@@ -142,7 +148,7 @@ export const EnrollmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (!courseId || !isCurrentSessionState) return null;
       return (
         activeEnrollments.find(
-          (e) => e.courseId.toLowerCase() === courseId.toLowerCase()
+          (e) => String(e.courseId ?? '').toLowerCase() === courseId.toLowerCase()
         ) || null
       );
     },
@@ -162,8 +168,9 @@ export const EnrollmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         getCurrentSessionEpoch() === targetEpoch
       ) {
         setEnrollments((prev) => {
+          const enrolledCourseId = String(response.enrollment.courseId ?? '').toLowerCase();
           const exists = prev.some(
-            (e) => e.courseId.toLowerCase() === response.enrollment.courseId.toLowerCase()
+            (e) => String(e.courseId ?? '').toLowerCase() === enrolledCourseId
           );
           if (exists) return prev;
           return [...prev, response.enrollment];

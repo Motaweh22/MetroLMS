@@ -21,7 +21,9 @@ export interface WhatsAppContextCourseConfig {
   id: string;
   title: string;
   lecturerId?: string;
+  primaryLecturerId?: string | number | null;
   lecturerName?: string;
+  lecturerPhone?: string | null;
   coLecturers?: string[];
   whatsappContacts?: Array<{
     name: string;
@@ -38,6 +40,12 @@ export interface WhatsAppContextGroupConfig {
   supervisorIds?: string[];
   assistantIds?: string[];
   traineeIds?: string[];
+  instructors?: Array<{
+    userId: string;
+    name: string;
+    phone?: string | null;
+    instructorRole?: string;
+  }>;
   whatsappContacts?: Array<{
     name: string;
     number: string;

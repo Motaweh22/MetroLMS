@@ -278,6 +278,7 @@ export interface EffectiveCourseSettings {
 export interface TraineeAttentionResult {
   needsAttention: boolean;
   reason: string;
+  reasonAr?: string;
   badge: string;
   level: 'warning' | 'danger' | 'info' | '';
   groupId?: string;

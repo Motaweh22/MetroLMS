@@ -33,7 +33,9 @@ export const CourseHero: React.FC<CourseHeroProps> = ({ course, enrollmentState 
     heroStyle.backgroundPosition = 'center';
   }
 
-  const canonicalUrl = `${window.location.origin}/courses/${encodeURIComponent(course.id)}`;
+  const canonicalUrl = course.qrSettings?.token
+    ? `${window.location.origin}/courses/join/${encodeURIComponent(course.qrSettings.token)}`
+    : `${window.location.origin}/courses/${encodeURIComponent(course.id)}`;
 
   return (
     <div className="cd-hero" style={heroStyle}>

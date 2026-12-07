@@ -76,6 +76,10 @@ class Course(models.Model):
         db_default="targeted",
     )
     comments_enabled = models.BooleanField(default=True, db_default=True)
+    level = models.CharField(max_length=32, null=True, blank=True)
+    estimated_hours = models.DecimalField(max_digits=6, decimal_places=1, null=True, blank=True)
+    prerequisites_json = models.JSONField(null=True, blank=True, default=None)
+    external_resources_json = models.JSONField(null=True, blank=True, default=None)
     created_by_user = models.ForeignKey(
         "identity.User",
         null=True,
@@ -393,6 +397,8 @@ class LessonItem(models.Model):
     external_video_url = models.CharField(max_length=2048, null=True, blank=True, validators=[validate_https_url])
     duration_seconds = models.IntegerField(null=True, blank=True, default=0, db_default=0)
     download_policy = models.CharField(max_length=32, default="never", db_default="never")
+    external_resources_json = models.JSONField(null=True, blank=True, default=None)
+    completion_policy_json = models.JSONField(null=True, blank=True, default=None)
 
     class Meta:
         db_table = "courses_lessonitem"

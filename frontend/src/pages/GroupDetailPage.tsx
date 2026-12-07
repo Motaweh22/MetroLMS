@@ -315,7 +315,7 @@ export const GroupDetailPage: React.FC = () => {
           {attention && attention.needsAttention && (
             <div className="flex items-center gap-2 p-3 rounded-lg bg-danger-light/60 border border-danger/40 text-danger-dark text-xs sm:text-sm font-semibold">
               <Icon name="alert" size="md" className="shrink-0" />
-              <span>{attention.reason}</span>
+              <span>{attention.reasonAr || attention.reason}</span>
             </div>
           )}
 
@@ -1038,6 +1038,8 @@ export const GroupDetailPage: React.FC = () => {
             assistantLecturerIds: group.assistantLecturerIds,
             supervisorIds: group.supervisorIds,
             traineeIds: group.traineeIds,
+            instructors: group.instructors,
+            whatsappContacts: group.whatsappContacts,
           },
         }}
       />

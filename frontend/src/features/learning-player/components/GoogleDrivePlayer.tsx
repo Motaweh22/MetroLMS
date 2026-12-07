@@ -124,17 +124,23 @@ export const GoogleDrivePlayer: React.FC<GoogleDrivePlayerProps> = ({
   const courseIdRef = useRef(courseId);
   courseIdRef.current = courseId;
 
+  const lastSyncedSecondsRef = useRef(initialElapsedSeconds);
+
   // Background progress sync helper to persist accumulated eligible time without touching playback positions
   const effectiveReadOnly = previewMode || isReadOnly;
 
   const syncServerActivity = useCallback(async (seconds: number) => {
     if (effectiveReadOnly || !courseIdRef.current || !itemIdRef.current) return;
+    const delta = Math.max(0, seconds - lastSyncedSecondsRef.current);
+    if (delta <= 0) return;
     try {
       await learningApi.recordActivity(courseIdRef.current, {
         itemId: itemIdRef.current,
+        eligibleDeltaSeconds: delta,
         eligibleViewingSeconds: seconds,
         durationSeconds: targetDurationSeconds,
-      });
+      } as Parameters<typeof learningApi.recordActivity>[1]);
+      lastSyncedSecondsRef.current = seconds;
     } catch {
       // Background sync errors are safely suppressed
     }

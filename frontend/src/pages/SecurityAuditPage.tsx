@@ -250,6 +250,7 @@ export const SecurityAuditPage: React.FC = () => {
           </Badge>
         );
       case 'failed':
+      case 'failure' as AuditEventOutcome:
         return (
           <Badge variant="danger" size="sm" icon="alert">
             فشل التنفيذ

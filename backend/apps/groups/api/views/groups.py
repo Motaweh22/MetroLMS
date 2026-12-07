@@ -228,6 +228,20 @@ class AdminGroupDetailView(APIView):
         if "deadlineDateTime" in request.data:
             raw_dl = request.data.get("deadlineDateTime")
             group.deadline_datetime = parse_datetime(raw_dl) if isinstance(raw_dl, str) and raw_dl else None
+        if "enrollmentPolicy" in request.data:
+            raw_ep = str(request.data.get("enrollmentPolicy") or "").strip()
+            if raw_ep in {"open", "approval_required", "invite_only"}:
+                group.enrollment_policy = raw_ep
+        if "maxTrainees" in request.data:
+            raw_max = request.data.get("maxTrainees")
+            try:
+                group.max_trainees = int(raw_max) if raw_max not in (None, "") else None
+            except (TypeError, ValueError):
+                pass
+        if "postDeadlinePolicy" in request.data:
+            raw_pdp = str(request.data.get("postDeadlinePolicy") or "").strip()
+            if raw_pdp:
+                group.post_deadline_policy = raw_pdp
         if "autoRenewalEnabled" in request.data or "renewalSchedule" in request.data or "intervalDays" in request.data:
             auto_renewal, interval = _extract_renewal_fields(request.data)
             if interval is not None and not (1 <= interval <= 730):
@@ -299,6 +313,24 @@ class AdminGroupDetailView(APIView):
 
         with transaction.atomic():
             group.save()
+            if "startDateTime" in request.data:
+                raw_st = request.data.get("startDateTime")
+                parsed_st = parse_datetime(raw_st) if isinstance(raw_st, str) and raw_st else None
+                if parsed_st is not None:
+                    active_cycle = (
+                        GroupRenewalCycle.objects.filter(training_group=group, cycle_status="Active")
+                        .order_by("-cycle_number")
+                        .first()
+                        or GroupRenewalCycle.objects.filter(training_group=group).order_by("-cycle_number").first()
+                    )
+                    if active_cycle is not None:
+                        active_cycle.start_datetime = parsed_st
+                        active_cycle.save(update_fields=["start_datetime"])
+            if "isEnrollmentOpen" in request.data:
+                qr_obj = getattr(group, "qr_code", None)
+                if qr_obj is not None:
+                    qr_obj.is_enabled = bool(request.data.get("isEnrollmentOpen"))
+                    qr_obj.save(update_fields=["is_enabled"])
             _sync_group_instructors(
                 group,
                 request.data.get("primaryInstructorId") if "primaryInstructorId" in request.data else None,
@@ -980,6 +1012,7 @@ class AdminGroupCoursesView(APIView):
                             role_by_cid[cid_int] = "reminder"
                         else:
                             role_by_cid.setdefault(cid_int, default_role)
+        overrides_by_cid: dict[int, dict[str, object]] = {}
         if isinstance(request.data.get("courses"), list):
             for item in request.data["courses"]:
                 cid = item.get("courseId") if isinstance(item, dict) else item
@@ -990,6 +1023,15 @@ class AdminGroupCoursesView(APIView):
                         role_by_cid[cid_int] = "reminder"
                     else:
                         role_by_cid.setdefault(cid_int, "core")
+                    if isinstance(item, dict):
+                        raw_cs = item.get("customStartDateTime")
+                        raw_cd = item.get("customDeadlineDateTime")
+                        raw_cp = item.get("customPostDeadlinePolicy")
+                        overrides_by_cid[cid_int] = {
+                            "custom_start_datetime": parse_datetime(raw_cs) if isinstance(raw_cs, str) and raw_cs else None,
+                            "custom_deadline_datetime": parse_datetime(raw_cd) if isinstance(raw_cd, str) and raw_cd else None,
+                            "custom_post_deadline_policy": str(raw_cp).strip() if isinstance(raw_cp, str) and raw_cp.strip() else None,
+                        }
 
         unique_ids = list(dict.fromkeys(raw_ids))
         from apps.courses.models import CourseDraft, PublishedCourseVersion
@@ -1023,10 +1065,16 @@ class AdminGroupCoursesView(APIView):
                         eff_role = "core"
                     if eff_role == "reminder":
                         has_any_reminder = True
+                    ov = overrides_by_cid.get(cid, {})
                     GroupCourseAssignment.objects.update_or_create(
                         group_renewal_cycle=cycle,
                         course=course,
-                        defaults={"course_role": eff_role},
+                        defaults={
+                            "course_role": eff_role,
+                            "custom_start_datetime": ov.get("custom_start_datetime"),
+                            "custom_deadline_datetime": ov.get("custom_deadline_datetime"),
+                            "custom_post_deadline_policy": ov.get("custom_post_deadline_policy"),
+                        },
                     )
                     for m in members:
                         try:

@@ -125,16 +125,40 @@ class CourseCatalogListView(APIView):
 
     def get(self, request: Request):
         base_qs = Course.objects.select_related("primary_lecturer", "qr_code").order_by("id")
+        search_q = (request.query_params.get("search") or "").strip().lower()
+        level_filter = (request.query_params.get("level") or "").strip()
+        sort_by = (request.query_params.get("sortBy") or "").strip()
+
         if request.user.role_id in {"developer", "super_admin", "admin", "assistant_admin"}:
             courses = list(base_qs)
         else:
             published = base_qs.filter(lifecycle_status="Published")
             courses = [c for c in published if is_course_visible_to_trainee(request.user, c)]
+
         ser_ctx = {"request": request}
         if request.user.role_id not in {"developer", "super_admin", "admin"}:
             # Catalog views serve immutable PublishedCourseVersion content for trainees/non-editors (BUG-005)
             ser_ctx["published_only"] = True
-        return success_response({"courses": CourseSerializer(courses, many=True, context=ser_ctx).data})
+        serialized = CourseSerializer(courses, many=True, context=ser_ctx).data
+
+        if search_q:
+            serialized = [
+                item
+                for item in serialized
+                if search_q in str(item.get("title") or "").lower()
+                or search_q in str(item.get("description") or "").lower()
+                or search_q in str(item.get("lecturerName") or "").lower()
+            ]
+        if level_filter and level_filter != "all":
+            serialized = [item for item in serialized if item.get("level") == level_filter]
+        if sort_by == "newest":
+            serialized.sort(key=lambda item: str(item.get("createdAt") or ""), reverse=True)
+        elif sort_by == "enrollment":
+            serialized.sort(key=lambda item: int(item.get("enrollmentCount") or 0), reverse=True)
+        elif sort_by == "rating":
+            serialized.sort(key=lambda item: float(item.get("rating") or 0), reverse=True)
+
+        return success_response({"courses": serialized})
 
 
 class CourseCatalogDetailView(APIView):
@@ -552,12 +576,70 @@ class LecturerCourseDraftView(APIView):
                 else None,
             )
             _purge_unreferenced_course_media(previous_draft_asset_ids)
-            if course.lifecycle_status == "Draft":
-                new_desc = request.data.get("description")
-                course.title = draft.title_snapshot
-                if new_desc is not None:
-                    course.description = str(new_desc)
-                course.save(update_fields=["title", "description", "updated_at"])
+            if course.lifecycle_status == "Draft" or request.user.role_id in {"developer", "super_admin", "admin"}:
+                update_fields = ["updated_at"]
+                if course.lifecycle_status == "Draft":
+                    new_desc = request.data.get("description")
+                    course.title = draft.title_snapshot
+                    update_fields.append("title")
+                    if new_desc is not None:
+                        course.description = str(new_desc)
+                        update_fields.append("description")
+                if "level" in request.data and request.data.get("level") is not None:
+                    course.level = str(request.data.get("level"))[:32]
+                    update_fields.append("level")
+                if "estimatedHours" in request.data:
+                    raw_eh = request.data.get("estimatedHours")
+                    try:
+                        course.estimated_hours = round(float(raw_eh), 1) if raw_eh not in (None, "") else None
+                        update_fields.append("estimated_hours")
+                    except (TypeError, ValueError):
+                        pass
+                if (
+                    "prerequisiteCourseIds" in request.data
+                    or "prerequisiteCourseId" in request.data
+                    or "knowledgePrerequisites" in request.data
+                ):
+                    existing_prereq = course.prerequisites_json if isinstance(course.prerequisites_json, dict) else {}
+                    prereq_ids = existing_prereq.get("prerequisiteCourseIds", [])
+                    if "prerequisiteCourseIds" in request.data and isinstance(request.data.get("prerequisiteCourseIds"), list):
+                        prereq_ids = [str(x) for x in request.data["prerequisiteCourseIds"] if x is not None]
+                    elif "prerequisiteCourseId" in request.data:
+                        single_p = request.data.get("prerequisiteCourseId")
+                        prereq_ids = [str(single_p)] if single_p else []
+                    knowledge_list = existing_prereq.get("knowledgePrerequisites", [])
+                    if "knowledgePrerequisites" in request.data and isinstance(request.data.get("knowledgePrerequisites"), list):
+                        knowledge_list = [str(x).strip() for x in request.data["knowledgePrerequisites"] if str(x).strip()]
+                    course.prerequisites_json = {
+                        "prerequisiteCourseIds": prereq_ids,
+                        "knowledgePrerequisites": knowledge_list,
+                    }
+                    update_fields.append("prerequisites_json")
+                if "externalResources" in request.data and isinstance(request.data.get("externalResources"), list):
+                    course.external_resources_json = request.data.get("externalResources")
+                    update_fields.append("external_resources_json")
+                if request.user.role_id in {"developer", "super_admin", "admin"}:
+                    if "lecturerId" in request.data and str(request.data.get("lecturerId") or "").isdigit():
+                        from apps.identity.models import User as IdentityUser
+
+                        new_lect = IdentityUser.objects.filter(pk=int(request.data["lecturerId"])).first()
+                        if new_lect is not None:
+                            course.primary_lecturer = new_lect
+                            update_fields.append("primary_lecturer")
+                    if "coLecturers" in request.data and isinstance(request.data.get("coLecturers"), list):
+                        from apps.courses.models import CourseAssistantLecturer
+                        from apps.identity.models import User as IdentityUser
+
+                        co_ids = [int(x) for x in request.data["coLecturers"] if str(x).isdigit()]
+                        valid_co_ids = list(
+                            IdentityUser.objects.filter(pk__in=co_ids)
+                            .exclude(pk=course.primary_lecturer_id)
+                            .values_list("id", flat=True)
+                        )
+                        CourseAssistantLecturer.objects.filter(course=course).delete()
+                        for uid in valid_co_ids:
+                            CourseAssistantLecturer.objects.get_or_create(course=course, user_id=uid)
+                course.save(update_fields=list(dict.fromkeys(update_fields)))
             _sync_course_audience(course, request.data)
             _sync_course_whatsapp_contacts(course, request.data)
         except CourseDomainError as exc:

@@ -134,6 +134,21 @@ export const ApprovalRequestsTable: React.FC<ApprovalRequestsTableProps> = ({
               {filteredRequests.map((req) => {
                 const isPending = req.status === 'pending';
 
+                const reqAny = req as typeof req & {
+                  requestedByUserId?: string;
+                  reviewedByUserId?: string | null;
+                  targetEntityId?: string;
+                  targetEntityType?: string;
+                  reason?: string;
+                };
+                const requesterDisplay = req.requestedBy || reqAny.requestedByUserId || '-';
+                const targetIdDisplay = req.targetId || reqAny.targetEntityId || '-';
+                const targetNameDisplay = req.targetResourceName || reqAny.targetEntityType || '';
+                const justificationDisplay = req.justification || reqAny.reason || '-';
+                const reviewerDisplay = req.reviewedBy || reqAny.reviewedByUserId || '';
+                const isFailedExec =
+                  req.status === 'failed_execution' || (req.status as string) === 'execution_failed';
+
                 return (
                   <tr key={req.id} className="hover:bg-bg/60 transition-colors">
                     <td className="py-3.5 px-4 font-mono text-xs text-text-muted">{req.id}</td>
@@ -141,18 +156,18 @@ export const ApprovalRequestsTable: React.FC<ApprovalRequestsTableProps> = ({
                       {ACTION_LABELS[req.actionType] || req.actionType}
                     </td>
                     <td className="py-3.5 px-4 font-mono text-xs text-text-muted">
-                      {req.requestedBy}
+                      {requesterDisplay}
                     </td>
                     <td className="py-3.5 px-4 text-xs">
-                      {req.targetResourceName ? (
-                        <div className="font-semibold text-text truncate max-w-[160px]" title={req.targetResourceName}>
-                          {req.targetResourceName}
+                      {targetNameDisplay ? (
+                        <div className="font-semibold text-text truncate max-w-[160px]" title={targetNameDisplay}>
+                          {targetNameDisplay}
                         </div>
                       ) : null}
-                      <span className="font-mono text-[11px] text-text-muted">{req.targetId || '-'}</span>
+                      <span className="font-mono text-[11px] text-text-muted">{targetIdDisplay}</span>
                     </td>
-                    <td className="py-3.5 px-4 text-xs text-text-muted max-w-xs truncate" title={req.justification}>
-                      {req.justification || '-'}
+                    <td className="py-3.5 px-4 text-xs text-text-muted max-w-xs truncate" title={justificationDisplay}>
+                      {justificationDisplay}
                     </td>
                     <td className="py-3.5 px-4 text-center">
                       {req.status === 'pending' && (
@@ -170,7 +185,7 @@ export const ApprovalRequestsTable: React.FC<ApprovalRequestsTableProps> = ({
                           مرفوض
                         </Badge>
                       )}
-                      {req.status === 'failed_execution' && (
+                      {isFailedExec && (
                         <Badge variant="danger" size="sm" icon="alert" title={req.executionError}>
                           فشل التنفيذ
                         </Badge>
@@ -203,7 +218,7 @@ export const ApprovalRequestsTable: React.FC<ApprovalRequestsTableProps> = ({
                         </div>
                       ) : (
                         <span className="text-xs text-text-muted">
-                          {req.reviewedBy ? `بواسطة ${req.reviewedBy}` : '-'}
+                          {reviewerDisplay ? `بواسطة ${reviewerDisplay}` : '-'}
                         </span>
                       )}
                     </td>

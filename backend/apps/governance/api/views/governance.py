@@ -191,7 +191,23 @@ class AuditLogListView(APIView):
             )
         action = (request.query_params.get("action") or "").strip()
         if action:
-            qs = qs.filter(action__icontains=action)
+            action_aliases = {
+                "users.create": "user.created",
+                "users.change_role": "user.role_changed",
+                "users.change_status": "user.status_changed",
+                "users.delete": "user.deleted",
+                "permissions.configure_roles": "permissions.role",
+                "permissions.configure_users": "permissions.user",
+                "governance.delegation": "delegation",
+                "approvals.submit_request": "approval",
+                "approvals.decide_request": "approval",
+                "groups.create": "group.created",
+                "groups.edit_config": "group.",
+                "groups.archive": "group.archive",
+                "courses.publish": "course.publish",
+            }
+            mapped_action = action_aliases.get(action, action)
+            qs = qs.filter(Q(action__icontains=action) | Q(action__icontains=mapped_action))
         actor_id = (request.query_params.get("actorId") or "").strip()
         if actor_id:
             qs = qs.filter(actor_user_id=actor_id)
@@ -230,7 +246,7 @@ class AuditLogListView(APIView):
         outcome = (request.query_params.get("outcome") or "").strip().lower()
         if outcome == "denied":
             qs = qs.filter(Q(action__icontains="denied") | Q(action__icontains="blocked"))
-        elif outcome == "failure":
+        elif outcome in {"failure", "failed"}:
             qs = qs.filter(action__icontains="fail")
         elif outcome == "rejected":
             qs = qs.filter(action__icontains="reject")

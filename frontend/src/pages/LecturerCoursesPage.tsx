@@ -532,7 +532,11 @@ export const LecturerCoursesPage: React.FC = () => {
           isOpen={Boolean(selectedQrCourse)}
           onClose={() => setSelectedQrCourse(null)}
           title={selectedQrCourse.title}
-          url={`${window.location.origin}/courses/${encodeURIComponent(selectedQrCourse.id)}`}
+          url={
+            selectedQrCourse.qrSettings?.token
+              ? `${window.location.origin}/courses/join/${encodeURIComponent(selectedQrCourse.qrSettings.token)}`
+              : `${window.location.origin}/courses/${encodeURIComponent(selectedQrCourse.id)}`
+          }
           subtitle={`المحاضر: ${selectedQrCourse.lecturerName}`}
           badgeLabel={`المقرر ${selectedQrCourse.id}`}
           downloadFilename={`course-${selectedQrCourse.id}-qr.png`}

@@ -349,11 +349,15 @@ export const UserPermissionsModal: React.FC<UserPermissionsModalProps> = ({
         ]);
 
         if (res.override) {
-          const granted = res.override.grantedPermissions || res.override.granted || [];
-          const revoked = res.override.revokedPermissions || res.override.revoked || [];
+          const ov = res.override as typeof res.override & {
+            grantedCapabilities?: SystemCapability[];
+            deniedCapabilities?: SystemCapability[];
+          };
+          const granted = ov.grantedCapabilities ?? ov.grantedPermissions ?? ov.granted ?? [];
+          const revoked = ov.deniedCapabilities ?? ov.revokedPermissions ?? ov.revoked ?? [];
           setGrantedPerms(new Set(granted));
           setRevokedPerms(new Set(revoked));
-          setReason(res.override.reason || '');
+          setReason(ov.reason || '');
         } else {
           setGrantedPerms(new Set());
           setRevokedPerms(new Set());
@@ -502,12 +506,14 @@ export const UserPermissionsModal: React.FC<UserPermissionsModalProps> = ({
       } else {
         await permissionsApi.setUserPermissionOverride(user.id, {
           userId: user.id,
+          grantedCapabilities: Array.from(grantedPerms),
+          deniedCapabilities: Array.from(revokedPerms),
           grantedPermissions: Array.from(grantedPerms),
           revokedPermissions: Array.from(revokedPerms),
           granted: Array.from(grantedPerms),
           revoked: Array.from(revokedPerms),
           reason: reason.trim(),
-        });
+        } as Parameters<typeof permissionsApi.setUserPermissionOverride>[1]);
       }
       rbacSuccess = true;
     } catch (err: unknown) {

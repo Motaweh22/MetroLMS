@@ -105,13 +105,33 @@ export const permissionsApi = {
     userId: string,
     options?: RequestOptions
   ): Promise<EffectiveUserPermissions> {
-    return apiClient<EffectiveUserPermissions>(
+    const raw = await apiClient<
+      EffectiveUserPermissions & {
+        effective?: Record<string, { granted?: boolean; source?: string }>;
+      }
+    >(
       `/api/admin/permissions/effective/${encodeURIComponent(userId)}`,
       {
         method: 'GET',
         ...options,
       }
     );
+    if (Array.isArray(raw.permissions)) {
+      return raw;
+    }
+    const matrix = raw.effective || {};
+    const permissions = Object.entries(matrix)
+      .filter(([, entry]) => Boolean(entry?.granted))
+      .map(([cap]) => cap) as EffectiveUserPermissions['permissions'];
+    const hasDelegatedAuthority = Object.values(matrix).some(
+      (entry) => entry?.source === 'delegation' && Boolean(entry?.granted)
+    );
+    return {
+      permissions,
+      role: raw.role,
+      hasDelegatedAuthority,
+      override: raw.override ?? null,
+    };
   },
 
   /**
@@ -171,15 +191,26 @@ export const permissionsApi = {
   async createApprovalRequest(
     req: {
       actionType: string;
+      targetEntityType?: string;
+      targetEntityId?: string;
       targetId?: string;
-      payload: Record<string, unknown>;
-      justification: string;
+      payloadSnapshot?: Record<string, unknown>;
+      payload?: Record<string, unknown>;
+      reason?: string;
+      justification?: string;
     },
     options?: RequestOptions
   ): Promise<ApprovalRequest> {
+    const bodyPayload = {
+      actionType: req.actionType,
+      targetEntityType: req.targetEntityType || 'general',
+      targetEntityId: req.targetEntityId ?? req.targetId ?? '',
+      payloadSnapshot: req.payloadSnapshot ?? req.payload ?? {},
+      reason: req.reason ?? req.justification ?? '',
+    };
     return apiClient<ApprovalRequest>('/api/admin/permissions/governance/approvals', {
       method: 'POST',
-      body: JSON.stringify(req),
+      body: JSON.stringify(bodyPayload),
       ...options,
     });
   },

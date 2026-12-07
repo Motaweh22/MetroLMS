@@ -31,6 +31,7 @@ export default defineConfig({
       'src/test/course-authorization.test.ts',
       'src/test/course-builder-additions.test.tsx',
       'src/test/course-builder-refresher.test.tsx',
+      'src/test/course-whatsapp-inheritance.test.tsx',
       'src/test/dashboard-carousel.test.tsx',
       'src/test/developer-surface-protection.test.tsx',
       'src/test/egypt-mobile-validation.test.tsx',

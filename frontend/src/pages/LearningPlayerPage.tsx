@@ -717,8 +717,12 @@ export const LearningPlayerPage: React.FC = () => {
           course: {
             id: course.id,
             title: course.title,
-            lecturerId: course.lecturerId ?? undefined,
+            lecturerId:
+              course.lecturerId ??
+              (course.primaryLecturerId != null ? String(course.primaryLecturerId) : undefined),
+            primaryLecturerId: course.primaryLecturerId,
             lecturerName: course.lecturerName,
+            lecturerPhone: course.lecturerPhone,
             coLecturers: course.coLecturers,
             whatsappContacts: course.whatsappContacts,
           },

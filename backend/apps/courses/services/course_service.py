@@ -379,6 +379,10 @@ def save_course_draft(
                 else ""
             )
             old_lesson_id = str(l_data.get("id") or "").strip()
+            raw_ext_res = l_data.get("externalResources")
+            lesson_ext_res = raw_ext_res if isinstance(raw_ext_res, list) else None
+            raw_comp_pol = l_data.get("completionPolicy")
+            lesson_comp_pol = raw_comp_pol if isinstance(raw_comp_pol, dict) else None
             lesson = LessonItem.objects.create(
                 module=mod,
                 title=l_title,
@@ -388,6 +392,8 @@ def save_course_draft(
                 external_video_url=ext_url,
                 duration_seconds=_parse_duration_val(l_data),
                 download_policy=dl_policy,
+                external_resources_json=lesson_ext_res,
+                completion_policy_json=lesson_comp_pol,
             )
             if old_lesson_id:
                 item_id_map[old_lesson_id] = str(lesson.id)
@@ -614,6 +620,8 @@ def decide_course_review(
                     external_video_url=lesson.external_video_url,
                     duration_seconds=lesson.duration_seconds,
                     download_policy=lesson.download_policy,
+                    external_resources_json=lesson.external_resources_json,
+                    completion_policy_json=lesson.completion_policy_json,
                 )
                 pub_item_id_map[str(lesson.id)] = str(pub_lesson.id)
                 quiz = QuizDefinition.objects.filter(lesson_item=lesson).first()

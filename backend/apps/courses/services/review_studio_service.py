@@ -1092,7 +1092,7 @@ def build_my_submissions_payload(actor: User) -> dict[str, Any]:
             }
         )
 
-    return {"items": items, "submissions": items, "counts": counts}
+    return {"items": items, "submissions": items, "counts": counts, "totalCount": len(items)}
 
 
 def build_course_review_data_payload(course: Course, actor: User) -> dict[str, Any]:

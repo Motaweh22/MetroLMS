@@ -30,6 +30,11 @@ import type {
 
 export type EnrichedTrainingGroup = TrainingGroup & {
   metrics: GroupMetrics | null;
+  whatsappContacts?: Array<{
+    name: string;
+    number: string;
+    role?: string;
+  }>;
 };
 
 export type AdminEnrichedTrainingGroup = TrainingGroup & {

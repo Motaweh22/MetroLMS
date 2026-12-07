@@ -1466,6 +1466,15 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
               <p className="text-xs text-text-muted leading-relaxed">
                 يتم تلقائياً استخدام رقم الهاتف المسجل في الحساب الشخصي للمحاضر <strong className="text-text-heading">({course.lecturerName})</strong> للتواصل المباشر مع المتدربين.
               </p>
+              {course.lecturerPhone ? (
+                <div className="flex items-center gap-2 text-xs text-text-heading">
+                  <WhatsAppBrandIcon className="w-3.5 h-3.5 text-success shrink-0" />
+                  <span className="text-text-muted">الرقم الموروث حالياً:</span>
+                  <span className="font-mono font-semibold text-success" dir="ltr">
+                    {normalizeWa11Digits(course.lecturerPhone) || course.lecturerPhone}
+                  </span>
+                </div>
+              ) : null}
               {effectiveIsAdmin ? (
                 <div className="pt-2 border-t border-border/60">
                   <Button

@@ -206,6 +206,7 @@ class CourseSerializer(serializers.ModelSerializer):
     courseType = serializers.CharField(source="course_type", read_only=True)
     mainCourseId = serializers.IntegerField(source="main_course_id", read_only=True)
     primaryLecturerId = serializers.IntegerField(source="primary_lecturer_id", read_only=True)
+    lecturerId = serializers.SerializerMethodField()
     lifecycleStatus = serializers.CharField(source="lifecycle_status", read_only=True)
     accessMode = serializers.CharField(source="access_mode", read_only=True)
     commentsEnabled = serializers.BooleanField(source="comments_enabled", read_only=True)
@@ -215,12 +216,14 @@ class CourseSerializer(serializers.ModelSerializer):
     lecturer = serializers.SerializerMethodField()
     lecturerName = serializers.SerializerMethodField()
     lecturerPhone = serializers.SerializerMethodField()
+    coLecturers = serializers.SerializerMethodField()
     whatsappContacts = serializers.SerializerMethodField()
     duration = serializers.SerializerMethodField()
     thumbnail = serializers.SerializerMethodField()
     coverType = serializers.SerializerMethodField()
     coverColor = serializers.SerializerMethodField()
     hasDraft = serializers.SerializerMethodField()
+    isUpdatePendingApproval = serializers.SerializerMethodField()
     rating = serializers.SerializerMethodField()
     ratingCount = serializers.SerializerMethodField()
     enrollmentCount = serializers.SerializerMethodField()
@@ -231,6 +234,10 @@ class CourseSerializer(serializers.ModelSerializer):
     targetLeadershipTitles = serializers.SerializerMethodField()
     estimatedHours = serializers.SerializerMethodField()
     prerequisites = serializers.SerializerMethodField()
+    knowledgePrerequisites = serializers.SerializerMethodField()
+    prerequisiteCourseIds = serializers.SerializerMethodField()
+    prerequisiteCourseId = serializers.SerializerMethodField()
+    externalResources = serializers.SerializerMethodField()
     modules = serializers.SerializerMethodField()
     chapters = serializers.SerializerMethodField()
     courseZipPolicy = serializers.SerializerMethodField()
@@ -249,6 +256,7 @@ class CourseSerializer(serializers.ModelSerializer):
             "courseType",
             "mainCourseId",
             "primaryLecturerId",
+            "lecturerId",
             "lifecycleStatus",
             "accessMode",
             "commentsEnabled",
@@ -258,17 +266,23 @@ class CourseSerializer(serializers.ModelSerializer):
             "lecturer",
             "lecturerName",
             "lecturerPhone",
+            "coLecturers",
             "whatsappContacts",
             "duration",
             "thumbnail",
             "coverType",
             "coverColor",
             "hasDraft",
+            "isUpdatePendingApproval",
             "rating",
             "ratingCount",
             "enrollmentCount",
             "estimatedHours",
             "prerequisites",
+            "knowledgePrerequisites",
+            "prerequisiteCourseIds",
+            "prerequisiteCourseId",
+            "externalResources",
             "targetDepartmentIds",
             "targetJobTitleIds",
             "targetJobTitles",
@@ -283,6 +297,13 @@ class CourseSerializer(serializers.ModelSerializer):
             "updatedAt",
         ]
 
+    def get_isUpdatePendingApproval(self, obj: Course) -> bool:
+        if obj.lifecycle_status != "Published":
+            return False
+        from apps.courses.models import CourseReviewSubmission
+
+        return CourseReviewSubmission.objects.filter(course=obj, review_status="Pending").exists()
+
     def get_status(self, obj: Course) -> str:
         mapping = {
             "Draft": "draft",
@@ -295,7 +316,15 @@ class CourseSerializer(serializers.ModelSerializer):
         return mapping.get(obj.lifecycle_status, "draft")
 
     def get_level(self, obj: Course) -> str:
+        if getattr(obj, "level", None):
+            return obj.level
         return "تذكيرية" if obj.course_type == "reminder" else "مبتدئ"
+
+    def get_coLecturers(self, obj: Course) -> list[str]:
+        return [str(uid) for uid in obj.assistant_lecturers.values_list("user_id", flat=True).order_by("id")]
+
+    def get_lecturerId(self, obj: Course) -> str | None:
+        return str(obj.primary_lecturer_id) if obj.primary_lecturer_id else None
 
     def get_lecturer(self, obj: Course) -> str:
         return obj.primary_lecturer.full_name if obj.primary_lecturer else ""
@@ -446,6 +475,8 @@ class CourseSerializer(serializers.ModelSerializer):
         }
 
     def get_estimatedHours(self, obj: Course) -> float:
+        if getattr(obj, "estimated_hours", None) is not None:
+            return float(obj.estimated_hours)
         total_sec = self._total_duration_seconds(obj)
         if total_sec <= 0:
             return 0
@@ -486,7 +517,27 @@ class CourseSerializer(serializers.ModelSerializer):
         return bool(draft.updated_at and pub.published_at and draft.updated_at > pub.published_at)
 
     def get_prerequisites(self, obj: Course) -> list:
+        raw = getattr(obj, "prerequisites_json", None)
+        if isinstance(raw, dict):
+            return list(raw.get("knowledgePrerequisites") or [])
         return []
+
+    def get_knowledgePrerequisites(self, obj: Course) -> list:
+        return self.get_prerequisites(obj)
+
+    def get_prerequisiteCourseIds(self, obj: Course) -> list[str]:
+        raw = getattr(obj, "prerequisites_json", None)
+        if isinstance(raw, dict):
+            return [str(x) for x in (raw.get("prerequisiteCourseIds") or [])]
+        return []
+
+    def get_prerequisiteCourseId(self, obj: Course) -> str | None:
+        ids = self.get_prerequisiteCourseIds(obj)
+        return ids[0] if ids else None
+
+    def get_externalResources(self, obj: Course) -> list:
+        raw = getattr(obj, "external_resources_json", None)
+        return list(raw) if isinstance(raw, list) else []
 
     def get_modules(self, obj: Course) -> list:
         if hasattr(obj, "_ser_modules"):
@@ -537,7 +588,7 @@ class CourseSerializer(serializers.ModelSerializer):
         include_quiz_answers = _can_serializer_use_draft(obj, self.context)
 
         result = []
-        for m in mods:
+        for idx, m in enumerate(mods, start=1):
             items_out = []
             for l in lessons_by_mod.get(m.id, []):
                 matching_refs = refs_by_title.get(l.title) or []
@@ -553,6 +604,8 @@ class CourseSerializer(serializers.ModelSerializer):
                     "externalVideoUrl": l.external_video_url or "",
                     "downloadPolicy": dl_policy,
                     "canDownload": dl_policy != "never",
+                    "externalResources": list(l.external_resources_json) if isinstance(getattr(l, "external_resources_json", None), list) else [],
+                    "completionPolicy": dict(l.completion_policy_json) if isinstance(getattr(l, "completion_policy_json", None), dict) else None,
                 }
                 qd = quiz_by_lesson_id.get(l.id)
                 if qd is not None:
@@ -607,7 +660,7 @@ class CourseSerializer(serializers.ModelSerializer):
                         item_dict["driveFileId"] = gd_id
                         item_dict["url"] = f"https://drive.google.com/file/d/{gd_id}/preview"
                 items_out.append(item_dict)
-            result.append({"id": str(m.id), "title": m.title, "items": items_out})
+            result.append({"id": str(m.id), "title": m.title, "order": getattr(m, "sort_order", None) or idx, "items": items_out})
         obj._ser_modules = result
         return result
 

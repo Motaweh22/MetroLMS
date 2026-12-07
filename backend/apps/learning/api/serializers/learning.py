@@ -35,7 +35,7 @@ class EnrollmentSerializer(serializers.ModelSerializer):
     userId = serializers.IntegerField(source="user_id")
     userName = serializers.CharField(source="user.full_name", read_only=True)
     userEmail = serializers.CharField(source="user.email", read_only=True)
-    courseId = serializers.IntegerField(source="course_id")
+    courseId = serializers.SerializerMethodField()
     enrolledAt = serializers.DateTimeField(source="enrolled_at")
     sourceGrants = EnrollmentSourceGrantSerializer(source="source_grants", many=True, read_only=True)
     hasActiveAccess = serializers.SerializerMethodField()
@@ -43,6 +43,9 @@ class EnrollmentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Enrollment
         fields = ["id", "userId", "userName", "userEmail", "courseId", "enrolledAt", "hasActiveAccess", "sourceGrants"]
+
+    def get_courseId(self, obj: Enrollment) -> str:
+        return str(obj.course_id)
 
     def get_hasActiveAccess(self, obj: Enrollment) -> bool:
         prefetched = getattr(obj, "_prefetched_objects_cache", None)

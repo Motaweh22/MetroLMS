@@ -45,6 +45,9 @@ class TrainingGroup(models.Model):
     interval_days = models.IntegerField(null=True, blank=True)
     deadline_datetime = models.DateTimeField(null=True, blank=True)
     next_scheduled_renewal_date = models.DateTimeField(null=True, blank=True)
+    enrollment_policy = models.CharField(max_length=32, default="approval_required", db_default="approval_required")
+    max_trainees = models.IntegerField(null=True, blank=True)
+    post_deadline_policy = models.CharField(max_length=32, default="keep_no_cert", db_default="keep_no_cert")
 
     class Meta:
         db_table = "groups_traininggroup"
@@ -138,6 +141,9 @@ class GroupCourseAssignment(models.Model):
         related_name="group_course_assignments",
     )
     course_role = models.CharField(max_length=20, default="core", db_default="core")
+    custom_start_datetime = models.DateTimeField(null=True, blank=True)
+    custom_deadline_datetime = models.DateTimeField(null=True, blank=True)
+    custom_post_deadline_policy = models.CharField(max_length=32, null=True, blank=True)
 
     class Meta:
         db_table = "groups_groupcourseassignment"
