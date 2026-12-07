@@ -174,6 +174,24 @@ class AdminGroupListView(APIView):
             if (auto_renewal and not raw_gt)
             else _normalize_group_type(raw_gt)
         )
+        raw_max = request.data.get("maxTrainees")
+        parsed_max_trainees: int | None = None
+        if raw_max not in (None, ""):
+            try:
+                parsed_max_trainees = int(raw_max)
+            except (TypeError, ValueError):
+                return error_response(
+                    "VALIDATION_ERROR",
+                    "الحد الأقصى لعدد المتدربين يجب أن يكون رقماً صحيحاً موجباً.",
+                    status.HTTP_400_BAD_REQUEST,
+                )
+            if parsed_max_trainees < 1:
+                return error_response(
+                    "VALIDATION_ERROR",
+                    "الحد الأقصى لعدد المتدربين يجب أن يكون رقماً صحيحاً موجباً.",
+                    status.HTTP_400_BAD_REQUEST,
+                )
+
         try:
             group, cycle = create_training_group(
                 actor=request.user,
@@ -196,15 +214,9 @@ class AdminGroupListView(APIView):
         if raw_pdp in {"keep_no_cert", "hide", "lock_access"}:
             group.post_deadline_policy = raw_pdp
             extra_fields.append("post_deadline_policy")
-        raw_max = request.data.get("maxTrainees")
-        if raw_max not in (None, ""):
-            try:
-                parsed_max = int(raw_max)
-                if parsed_max >= 1:
-                    group.max_trainees = parsed_max
-                    extra_fields.append("max_trainees")
-            except (TypeError, ValueError):
-                pass
+        if parsed_max_trainees is not None:
+            group.max_trainees = parsed_max_trainees
+            extra_fields.append("max_trainees")
         if extra_fields:
             group.save(update_fields=extra_fields)
         if start_dt is not None:

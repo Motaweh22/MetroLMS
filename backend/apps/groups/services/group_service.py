@@ -279,6 +279,12 @@ def submit_qr_join_request(*, trainee: User, raw_token: str) -> GroupJoinRequest
         raise GroupDomainError("GROUP_ARCHIVED", "لا يمكن الانضمام إلى مجموعة مؤرشفة.", 409)
     if GroupMembership.objects.filter(training_group=group, user=trainee).exists():
         raise GroupDomainError("ALREADY_MEMBER", "أنت عضو بالفعل في هذه المجموعة التدريبية.", 409)
+    if group.max_trainees is not None and GroupMembership.objects.filter(training_group=group).count() >= group.max_trainees:
+        raise GroupDomainError(
+            "GROUP_FULL",
+            "المجموعة التدريبية مكتملة العدد ولا يمكن قبول المزيد من المتدربين.",
+            409,
+        )
 
     try:
         with transaction.atomic():
@@ -313,6 +319,16 @@ def decide_join_request(*, actor: User, join_request: GroupJoinRequest, decision
         raise GroupDomainError("INVALID_DECISION", "يجب أن يكون القرار approve أو reject.")
     if locked_group.is_archived:
         raise GroupDomainError("GROUP_ARCHIVED", "لا يمكن قبول طلبات الانضمام لمجموعة مؤرشفة.", 409)
+    if (
+        locked_group.max_trainees is not None
+        and not GroupMembership.objects.filter(training_group=locked_group, user=locked.user).exists()
+        and GroupMembership.objects.filter(training_group=locked_group).count() >= locked_group.max_trainees
+    ):
+        raise GroupDomainError(
+            "GROUP_FULL",
+            "المجموعة التدريبية مكتملة العدد ولا يمكن قبول المزيد من المتدربين.",
+            409,
+        )
 
     locked.request_status = "Approved"
     locked.save(update_fields=["request_status", "decided_at"])

@@ -78,7 +78,7 @@ class User(AbstractBaseUser):
     """Canonical MetroLMS employee / user account (`identity.User`)."""
 
     id = models.BigAutoField(primary_key=True)
-    last_login = None  # Excluded per frozen Data Dictionary §2.1
+    last_login = models.DateTimeField(null=True, blank=True)
     phone_e164 = models.CharField(
         max_length=16,
         unique=True,
