@@ -18,7 +18,15 @@ if "%ROOT_DIR:~-1%"=="\" set "ROOT_DIR=%ROOT_DIR:~0,-1%"
 set "BACKEND_DIR=%ROOT_DIR%\backend"
 set "FRONTEND_DIR=%ROOT_DIR%\frontend"
 set "VENV_PY=%BACKEND_DIR%\.venv\Scripts\python.exe"
+if not exist "%VENV_PY%" set "VENV_PY=%BACKEND_DIR%\.venv\python.exe"
 set "WAITRESS_EXE=%BACKEND_DIR%\.venv\Scripts\waitress-serve.exe"
+
+where node >nul 2>&1
+if errorlevel 1 (
+    for /d %%N in ("%USERPROFILE%\.conda\pkgs\nodejs-*") do (
+        if exist "%%~fN\node.exe" set "PATH=%%~fN;!PATH!"
+    )
+)
 
 set "NO_BROWSER=0"
 set "SKIP_BUILD=0"
@@ -107,8 +115,9 @@ if not exist "%VENV_PY%" (
     set "EXIT_CODE=1"
     goto finish
 )
-if not exist "%WAITRESS_EXE%" (
-    echo [ERROR] waitress-serve.exe not found. Run:
+"%VENV_PY%" -c "import waitress" >nul 2>&1
+if errorlevel 1 (
+    echo [ERROR] waitress is not installed in "%VENV_PY%". Run:
     echo   "%VENV_PY%" -m pip install -r "%BACKEND_DIR%\requirements-prod.txt"
     set "EXIT_CODE=1"
     goto finish
@@ -205,9 +214,9 @@ for /f "usebackq delims=" %%C in (`powershell -NoProfile -Command "$base = @(); 
 
 echo [5/5] Launching Waitress WSGI Backend on http://127.0.0.1:8000 ^(%TARGET_SETTINGS%^)...
 if defined EFFECTIVE_CSRF_ORIGINS (
-    start "MetroLMS Backend - Waitress (%RUNTIME_MODE%)" cmd /k "cd /d "%BACKEND_DIR%" && set "DJANGO_SETTINGS_MODULE=%TARGET_SETTINGS%" && set "CSRF_TRUSTED_ORIGINS=!EFFECTIVE_CSRF_ORIGINS!" && "%WAITRESS_EXE%" --host=127.0.0.1 --port=8000 --threads=16 --connection-limit=256 --backlog=2048 --max-request-body-size=2254857830 --channel-timeout=600 --ident=MetroLMS config.wsgi:application"
+    start "MetroLMS Backend - Waitress (%RUNTIME_MODE%)" cmd /k "cd /d "%BACKEND_DIR%" && set "DJANGO_SETTINGS_MODULE=%TARGET_SETTINGS%" && set "CSRF_TRUSTED_ORIGINS=!EFFECTIVE_CSRF_ORIGINS!" && "%VENV_PY%" -m waitress --host=127.0.0.1 --port=8000 --threads=16 --connection-limit=256 --backlog=2048 --max-request-body-size=2254857830 --channel-timeout=600 --ident=MetroLMS config.wsgi:application"
 ) else (
-    start "MetroLMS Backend - Waitress (%RUNTIME_MODE%)" cmd /k "cd /d "%BACKEND_DIR%" && set "DJANGO_SETTINGS_MODULE=%TARGET_SETTINGS%" && "%WAITRESS_EXE%" --host=127.0.0.1 --port=8000 --threads=16 --connection-limit=256 --backlog=2048 --max-request-body-size=2254857830 --channel-timeout=600 --ident=MetroLMS config.wsgi:application"
+    start "MetroLMS Backend - Waitress (%RUNTIME_MODE%)" cmd /k "cd /d "%BACKEND_DIR%" && set "DJANGO_SETTINGS_MODULE=%TARGET_SETTINGS%" && "%VENV_PY%" -m waitress --host=127.0.0.1 --port=8000 --threads=16 --connection-limit=256 --backlog=2048 --max-request-body-size=2254857830 --channel-timeout=600 --ident=MetroLMS config.wsgi:application"
 )
 
 echo [5/5] Launching Built Frontend Preview on http://localhost:4173 ...
