@@ -522,7 +522,7 @@ def get_active_attempt_for_user(
 @transaction.atomic
 def start_new_attempt(
     *,
-    actor: User,
+    actor: User | None,
     user: User,
     course: Course,
     group_renewal_cycle: GroupRenewalCycle | None = None,

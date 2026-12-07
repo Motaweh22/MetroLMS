@@ -223,7 +223,8 @@ def renew_training_group(*, actor: User | None, group_id: int, is_automatic: boo
                         )
                         start_new_attempt(
                             actor=actor,
-                            enrollment=enr,
+                            user=member_user,
+                            course=ca.course,
                             group_renewal_cycle=new_cycle,
                         )
                     except LearningDomainError:
