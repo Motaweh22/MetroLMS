@@ -87,18 +87,27 @@ describe('Organizational Structure Hierarchy & External Training', () => {
       expect(mockApiClient).toHaveBeenCalledWith('/api/admin/organization/sectors?activeOnly=true');
     });
 
-    // Initially selects sector 1 -> dept 10 -> job 100
-    await waitFor(() => {
-      expect(screen.getByTestId('add-user-job-input')).toHaveValue('سائق قطار');
-    });
+    // Initially all org fields start empty (no pre-selected sector/dept/job)
+    expect(screen.getByTestId('add-user-job-input')).toHaveValue('');
+    expect(screen.getByTestId('add-user-dept-input')).toBeDisabled();
 
-    // Switch to Managing Director grouping (sector 11) -> cascades to dept 20 -> job 200
+    // Select Managing Director grouping (sector 11) -> department dropdown unlocks with scoped departments
     fireEvent.click(screen.getByTestId('add-user-sector-input'));
     fireEvent.click(screen.getByText(/يتبع العضو المنتدب/));
 
     await waitFor(() => {
-      expect(screen.getByTestId('add-user-job-input')).toHaveValue('ضابط أمن');
+      expect(screen.getByTestId('add-user-dept-input')).not.toBeDisabled();
     });
+    fireEvent.click(screen.getByTestId('add-user-dept-input'));
+    fireEvent.click(screen.getByText('إدارة الأمن'));
+
+    // Job title input unlocks and offers scoped job title 'ضابط أمن'
+    await waitFor(() => {
+      expect(screen.getByTestId('add-user-job-input')).not.toBeDisabled();
+    });
+    fireEvent.focus(screen.getByTestId('add-user-job-input'));
+    fireEvent.click(screen.getByText('ضابط أمن'));
+    expect(screen.getByTestId('add-user-job-input')).toHaveValue('ضابط أمن');
 
     // Switch to External Training -> hides internal dept/job/metro-line fields and shows notice
     fireEvent.click(screen.getByTestId('add-user-sector-input'));

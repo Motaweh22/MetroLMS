@@ -52,7 +52,7 @@ interface FormState {
   nameEn: string;
   email: string;
   phone: string;
-  gender: UserGender;
+  gender: UserGender | '';
   nationalId: string;
   dateOfBirth: string;
   address: string;
@@ -67,8 +67,8 @@ interface FormState {
   jobTitle: string;
   leadershipTitle: string;
   department: string;
-  role: UserRole;
-  status: UserStatus;
+  role: UserRole | '';
+  status: UserStatus | '';
   password: string;
   confirmPassword: string;
 }
@@ -78,14 +78,20 @@ interface FormErrors {
   nameEn?: string;
   email?: string;
   phone?: string;
+  gender?: string;
+  maritalStatusId?: string;
   nationalId?: string;
   dateOfBirth?: string;
   address?: string;
   educationalQualification?: string;
   appointmentDate?: string;
   serviceEndDate?: string;
+  metroLineId?: string;
+  militaryServiceStatusId?: string;
   jobTitle?: string;
   department?: string;
+  role?: string;
+  status?: string;
   password?: string;
   confirmPassword?: string;
 }
@@ -95,7 +101,7 @@ const INITIAL_FORM_STATE: FormState = {
   nameEn: '',
   email: '',
   phone: '',
-  gender: 'male',
+  gender: '',
   nationalId: '',
   dateOfBirth: '',
   address: '',
@@ -110,8 +116,8 @@ const INITIAL_FORM_STATE: FormState = {
   jobTitle: '',
   leadershipTitle: '',
   department: '',
-  role: 'user',
-  status: 'active',
+  role: '',
+  status: '',
   password: '',
   confirmPassword: '',
 };
@@ -185,14 +191,7 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
 }) => {
   const toast = useToast();
   const { user: currentUser } = useAuth();
-  const [formData, setFormData] = useState<FormState>(() => {
-    const initialPw = generateStrongPassword(12);
-    return {
-      ...INITIAL_FORM_STATE,
-      password: initialPw,
-      confirmPassword: initialPw,
-    };
-  });
+  const [formData, setFormData] = useState<FormState>(() => ({ ...INITIAL_FORM_STATE }));
   const [errors, setErrors] = useState<FormErrors>({});
   const [generalError, setGeneralError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -295,50 +294,6 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
       setSectorRecords(sRecords);
       setDepartmentRecords(dRecords);
       setJobTitleRecords(jRecords);
-      setFormData((prev) => {
-        const nextSectorKey =
-          prev.sectorKey || (sRecords[0] ? String(sRecords[0].id) : '');
-        const scopedDepts = nextSectorKey && nextSectorKey !== EXTERNAL_SECTOR_VALUE
-          ? dRecords.filter((d) => String(d.sectorId ?? '') === nextSectorKey)
-          : [];
-        const dList = scopedDepts.map((d) => d.nameAr || d.name || '').filter(Boolean);
-        const nextDept =
-          nextSectorKey === EXTERNAL_SECTOR_VALUE
-            ? ''
-            : dList.length > 0 && !dList.includes(prev.department)
-            ? dList[0]
-            : dList.includes(prev.department)
-            ? prev.department
-            : '';
-        const matchedDept = scopedDepts.find((d) => (d.nameAr || d.name || '') === nextDept);
-        const scopedJobs = matchedDept
-          ? jRecords
-              .filter(
-                (j) => j.departmentId == null || String(j.departmentId) === String(matchedDept.id)
-              )
-              .map((j) => j.nameAr || j.name || '')
-              .filter(Boolean)
-          : [];
-        const nextJob =
-          scopedJobs.length > 0 && !scopedJobs.includes(prev.jobTitle)
-            ? scopedJobs[0]
-            : scopedJobs.includes(prev.jobTitle)
-            ? prev.jobTitle
-            : '';
-        return {
-          ...prev,
-          maritalStatusId: prev.maritalStatusId || (mList[0] ? String(mList[0].id) : ''),
-          militaryServiceStatusId:
-            prev.militaryServiceStatusId || (milList[0] ? String(milList[0].id) : ''),
-          metroLineId:
-            nextSectorKey === EXTERNAL_SECTOR_VALUE
-              ? ''
-              : prev.metroLineId || (lList[0] ? String(lList[0].id) : ''),
-          sectorKey: nextSectorKey,
-          department: nextDept,
-          jobTitle: nextJob,
-        };
-      });
     });
     return () => {
       active = false;
@@ -363,15 +318,15 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
 
   const handleGenderChange = (nextGender: UserGender) => {
     setHasEdited(true);
+    setErrors((prev) => ({ ...prev, gender: undefined, militaryServiceStatusId: undefined }));
     setFormData((prev) => {
       let nextMilitaryId = prev.militaryServiceStatusId;
       if (militaryStatuses.length > 0) {
         const naItem = militaryStatuses.find((m) => m.code === 'not_applicable');
-        const firstMaleItem = militaryStatuses.find((m) => m.code !== 'not_applicable');
         if (nextGender === 'female' && naItem) {
           nextMilitaryId = String(naItem.id);
-        } else if (nextGender === 'male' && naItem && String(naItem.id) === prev.militaryServiceStatusId && firstMaleItem) {
-          nextMilitaryId = String(firstMaleItem.id);
+        } else if (nextGender === 'male' && naItem && String(naItem.id) === prev.militaryServiceStatusId) {
+          nextMilitaryId = '';
         }
       }
       return { ...prev, gender: nextGender, militaryServiceStatusId: nextMilitaryId };
@@ -383,8 +338,11 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
       const na = militaryStatuses.filter((m) => m.code === 'not_applicable');
       return na.length > 0 ? na : militaryStatuses;
     }
-    const maleOnly = militaryStatuses.filter((m) => m.code !== 'not_applicable');
-    return maleOnly.length > 0 ? maleOnly : militaryStatuses;
+    if (formData.gender === 'male') {
+      const maleOnly = militaryStatuses.filter((m) => m.code !== 'not_applicable');
+      return maleOnly.length > 0 ? maleOnly : militaryStatuses;
+    }
+    return militaryStatuses;
   }, [militaryStatuses, formData.gender]);
 
   const validate = (): boolean => {
@@ -415,6 +373,14 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
       errs.dateOfBirth = 'يرجى تحديد تاريخ الميلاد';
     }
 
+    if (!formData.gender) {
+      errs.gender = 'يرجى اختيار النوع';
+    }
+
+    if (!formData.maritalStatusId) {
+      errs.maritalStatusId = 'يرجى اختيار الحالة الاجتماعية';
+    }
+
     if (!formData.address.trim()) {
       errs.address = 'يرجى إدخال العنوان';
     }
@@ -423,8 +389,24 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
       errs.educationalQualification = 'يرجى إدخال المؤهل الدراسي';
     }
 
+    if (!isExternalTraining && !formData.metroLineId) {
+      errs.metroLineId = 'يرجى اختيار خط المترو';
+    }
+
+    if (!formData.militaryServiceStatusId) {
+      errs.militaryServiceStatusId = 'يرجى اختيار الموقف من التجنيد';
+    }
+
     if (!formData.appointmentDate) {
       errs.appointmentDate = 'يرجى تحديد تاريخ التعيين';
+    }
+
+    if (!formData.role) {
+      errs.role = 'يرجى اختيار الدور الوظيفي';
+    }
+
+    if (!formData.status) {
+      errs.status = 'يرجى اختيار حالة الحساب';
     }
 
     if (
@@ -490,7 +472,7 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
         username: formData.phone.trim(),
         email: formData.email.trim() ? formData.email.trim().toLowerCase() : undefined,
         phone: formData.phone.trim(),
-        gender: formData.gender,
+        gender: formData.gender as UserGender,
         nationalId: formData.nationalId.trim(),
         dateOfBirth: formData.dateOfBirth,
         address: formData.address.trim(),
@@ -508,8 +490,8 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
         jobTitle: isExternalTraining ? '' : formData.jobTitle.trim(),
         leadershipTitle: isExternalTraining ? undefined : formData.leadershipTitle.trim() || undefined,
         department: isExternalTraining ? '' : formData.department.trim(),
-        role: formData.role,
-        status: formData.status,
+        role: formData.role as UserRole,
+        status: formData.status as UserStatus,
         password: formData.password || undefined,
       };
 
@@ -731,13 +713,16 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
               id="add-user-gender"
               dataTestId="add-user-gender-input"
               disabled={isSubmitting}
+              hasError={Boolean(errors.gender)}
               value={formData.gender}
+              placeholder="اختر النوع"
               onChange={(val) => handleGenderChange(val as UserGender)}
               options={[
                 { value: 'male', label: 'ذكر' },
                 { value: 'female', label: 'أنثى' },
               ]}
             />
+            {errors.gender && <span className="text-[11px] text-danger">{errors.gender}</span>}
           </div>
 
           <div className="flex flex-col gap-1.5">
@@ -748,19 +733,23 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
               id="add-user-marital"
               dataTestId="add-user-marital-input"
               disabled={isSubmitting}
+              hasError={Boolean(errors.maritalStatusId)}
               value={formData.maritalStatusId}
               onChange={(val) => updateField('maritalStatusId', val)}
-              placeholder="الافتراضي"
+              placeholder="اختر الحالة الاجتماعية"
               emptyMessage="لا توجد حالات اجتماعية مسجلة"
               options={maritalStatuses.map((item) => ({
                 value: String(item.id),
                 label: formatMaritalStatusByGender(
                   item.code,
-                  formData.gender,
+                  formData.gender || 'male',
                   item.nameAr || item.name || item.label || item.code || String(item.id)
                 ),
               }))}
             />
+            {errors.maritalStatusId && (
+              <span className="text-[11px] text-danger">{errors.maritalStatusId}</span>
+            )}
           </div>
 
           <div className="flex flex-col gap-1.5 md:col-span-2">
@@ -839,23 +828,11 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
               }));
               return;
             }
-            const scopedDepts = departmentRecords.filter(
-              (d) => String(d.sectorId ?? '') === nextSectorKey
-            );
-            const firstDeptName = scopedDepts[0] ? scopedDepts[0].nameAr || scopedDepts[0].name || '' : '';
-            const firstDeptId = scopedDepts[0]?.id;
-            const scopedJobs = firstDeptId
-              ? jobTitleRecords
-                  .filter((j) => j.departmentId == null || String(j.departmentId) === String(firstDeptId))
-                  .map((j) => j.nameAr || j.name || '')
-                  .filter(Boolean)
-              : [];
             setFormData((prev) => ({
               ...prev,
               sectorKey: nextSectorKey,
-              department: firstDeptName,
-              jobTitle: scopedJobs[0] || '',
-              metroLineId: prev.metroLineId || (metroLines[0] ? String(metroLines[0].id) : ''),
+              department: '',
+              jobTitle: '',
             }));
           }}
           options={[
@@ -891,30 +868,8 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
               emptyMessage="لا توجد إدارات تابعة لهذا القطاع"
               onChange={(nextDept) => {
                 updateField('department', nextDept);
-                if (!nextDept) {
-                  updateField('jobTitle', '');
-                  setIsJobDropdownOpen(false);
-                  return;
-                }
-                if (jobTitleRecords.length > 0) {
-                  const matchedDept = departmentsForSelectedSector.find(
-                    (d) => (d.nameAr || d.name || '') === nextDept
-                  );
-                  if (matchedDept) {
-                    const scopedJobs = jobTitleRecords
-                      .filter(
-                        (j) =>
-                          j.departmentId == null || String(j.departmentId) === String(matchedDept.id)
-                      )
-                      .map((j) => j.nameAr || j.name || '')
-                      .filter(Boolean);
-                    if (scopedJobs.length > 0 && !scopedJobs.includes(formData.jobTitle)) {
-                      updateField('jobTitle', scopedJobs[0]);
-                    } else if (scopedJobs.length === 0) {
-                      updateField('jobTitle', '');
-                    }
-                  }
-                }
+                updateField('jobTitle', '');
+                setIsJobDropdownOpen(false);
               }}
               options={[
                 { value: '', label: '— بدون إدارة (غير محدد) —' },
@@ -1043,15 +998,19 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
               id="add-user-metro-line"
               dataTestId="add-user-metro-line-input"
               disabled={isSubmitting}
+              hasError={Boolean(errors.metroLineId)}
               value={formData.metroLineId}
               onChange={(val) => updateField('metroLineId', val)}
-              placeholder="الافتراضي"
+              placeholder="اختر خط المترو"
               emptyMessage="لا توجد خطوط مترو مسجلة"
               options={metroLines.map((item) => ({
                 value: String(item.id),
                 label: item.nameAr || item.name || item.label || item.code || String(item.id),
               }))}
             />
+            {errors.metroLineId && (
+              <span className="text-[11px] text-danger">{errors.metroLineId}</span>
+            )}
           </div>
         </>
       )}
@@ -1064,15 +1023,19 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
               id="add-user-military"
               dataTestId="add-user-military-input"
               disabled={isSubmitting || formData.gender === 'female'}
+              hasError={Boolean(errors.militaryServiceStatusId)}
               value={formData.militaryServiceStatusId}
               onChange={(val) => updateField('militaryServiceStatusId', val)}
-              placeholder="الافتراضي"
+              placeholder="اختر الموقف من التجنيد"
               emptyMessage="لا توجد حالات تجنيد مسجلة"
               options={visibleMilitaryStatuses.map((item) => ({
                 value: String(item.id),
                 label: item.nameAr || item.name || item.label || item.code || String(item.id),
               }))}
             />
+            {errors.militaryServiceStatusId && (
+              <span className="text-[11px] text-danger">{errors.militaryServiceStatusId}</span>
+            )}
           </div>
 
           <div className="flex flex-col gap-1.5">
@@ -1160,7 +1123,9 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
               id="add-user-role"
               dataTestId="add-user-role-input"
               disabled={isSubmitting}
+              hasError={Boolean(errors.role)}
               value={formData.role}
+              placeholder="اختر الدور الوظيفي"
               onChange={(val) => updateField('role', val as UserRole)}
               options={availableRoleOptions.map((role) => ({
                 value: role,
@@ -1177,23 +1142,27 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
                 })`,
               }))}
             />
+            {errors.role && <span className="text-[11px] text-danger">{errors.role}</span>}
           </div>
 
           <div className="flex flex-col gap-1.5">
             <label htmlFor="add-user-status" className="text-xs font-semibold text-text">
-              حالة الحساب الأولية
+              حالة الحساب الأولية <span className="text-danger" aria-hidden="true">*</span>
             </label>
             <StyledSelect
               id="add-user-status"
               dataTestId="add-user-status-input"
               disabled={isSubmitting}
+              hasError={Boolean(errors.status)}
               value={formData.status}
+              placeholder="اختر حالة الحساب"
               onChange={(val) => updateField('status', val as UserStatus)}
               options={[
                 { value: 'active', label: `${USER_STATUS_LABELS_AR.active} (متاح للدخول والترشيح)` },
                 { value: 'suspended', label: `${USER_STATUS_LABELS_AR.suspended} (معطل)` },
               ]}
             />
+            {errors.status && <span className="text-[11px] text-danger">{errors.status}</span>}
           </div>
 
           <div className="md:col-span-2 pt-3 border-t border-border space-y-3">

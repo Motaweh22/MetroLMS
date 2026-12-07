@@ -1,4 +1,5 @@
-"""Idempotently populate the 10 official Sectors, 34 Sector Departments, and 8 Managing Director Departments."""
+"""Idempotently populate the approved 9 official Sectors (31 departments) and
+'يتبع العضو المنتدب' grouping (8 departments), while soft-deactivating legacy records."""
 from __future__ import annotations
 
 from django.db import migrations, transaction
@@ -24,94 +25,84 @@ OFFICIAL_SECTORS_AND_DEPARTMENTS = [
     ),
     (
         2,
-        "قطاع تشغيل خط أول",
-        "Line 1 Operations Sector",
+        "قطاع التشغيل",
+        "Operations Sector",
         [
             "إدارة حركة القطارات",
             "إدارة محطات الركاب",
             "إدارة الوحدات المتحركة",
             "إدارة المعامل الإلكترونية",
+            "إدارة أنظمة القيادة",
         ],
     ),
     (
         3,
-        "قطاع تشغيل خط ثاني",
-        "Line 2 Operations Sector",
+        "قطاع التحكم المركزي",
+        "Central Control Sector",
         [
-            "إدارة حركة القطارات",
-            "إدارة محطات الركاب",
-            "إدارة الوحدات المتحركة",
+            "إدارة التحكم المركزي",
+            "إدارة الأزمات والكوارث",
         ],
     ),
     (
         4,
-        "قطاع التحكم المركزي",
-        "Central Control Sector",
+        "قطاع الهندسة المدنية وخدمة السكة",
+        "Civil Engineering & Track Maintenance Sector",
         [
-            "إدارة التحكم المركزي للخط الأول والثاني",
+            "إدارة صيانة الأعمال المدنية",
+            "إدارة صيانة هندسة السكة",
         ],
     ),
     (
         5,
-        "قطاع الهندسة المدنية وخدمة السكة",
-        "Civil Engineering & Track Maintenance Sector",
+        "قطاع التسويق والإيرادات",
+        "Marketing & Revenue Sector",
         [
-            "إدارة صيانة الأعمال المدنية والإنشاءات",
-            "إدارة صيانة السكة",
+            "إدارة إيرادات الركاب",
+            "إدارة الإيرادات التجارية",
+            "إدارة التسويق وخدمة العملاء",
         ],
     ),
     (
         6,
-        "قطاع التسويق والإيرادات",
-        "Marketing & Revenue Sector",
+        "قطاع خدمات الدعم",
+        "Support Services Sector",
         [
-            "إدارة التذاكر والإيرادات",
-            "إدارة التسويق والأنشطة التجارية",
+            "إدارة الشئون الطبية",
+            "إدارة المشتريات والمخازن",
+            "إدارة التدريب",
         ],
     ),
     (
         7,
-        "قطاع خدمات الدعم",
-        "Support Services Sector",
-        [
-            "إدارة الاحتياجات",
-            "إدارة المخازن",
-            "إدارة الخدمات المعاونة",
-        ],
-    ),
-    (
-        8,
         "قطاع الشئون الإدارية",
         "Administrative Affairs Sector",
         [
             "إدارة الشئون الإدارية",
-            "إدارة الموارد البشرية",
-            "إدارة شئون الأفراد",
         ],
     ),
     (
-        9,
+        8,
         "قطاع الشئون المالية",
         "Financial Affairs Sector",
         [
             "إدارة الشئون المالية",
-            "إدارة الحسابات والمراجعة",
-            "إدارة الموازنة والتكاليف",
+            "إدارة التخطيط والمتابعة والتمويل الاستثماري",
         ],
     ),
     (
-        10,
+        9,
         "قطاع السلامة والجودة",
         "Safety & Quality Sector",
         [
-            "إدارة السلامة والصحة المهنية",
-            "إدارة التفتيش والجودة",
+            "إدارة السلامة والصحة المهنية والدفاع المدني",
+            "إدارة سلامة وجودة عمليات التشغيل والبيئة الأساسية",
         ],
     ),
 ]
 
 MANAGING_DIRECTOR_GROUPING = (
-    11,
+    10,
     "يتبع العضو المنتدب",
     "Reports Directly to Managing Director",
     [
@@ -131,6 +122,9 @@ def populate_official_org_departments(apps, schema_editor):
     Sector = apps.get_model("organization", "Sector")
     OrganizationalDepartment = apps.get_model("organization", "OrganizationalDepartment")
 
+    approved_sector_ids: list[int] = []
+    approved_dept_ids: list[int] = []
+
     with transaction.atomic():
         for sort_order, name_ar, name_en, dept_names in OFFICIAL_SECTORS_AND_DEPARTMENTS:
             sector, _ = Sector.objects.update_or_create(
@@ -142,12 +136,14 @@ def populate_official_org_departments(apps, schema_editor):
                     "sort_order": sort_order,
                 },
             )
+            approved_sector_ids.append(sector.id)
             for dept_ar in dept_names:
-                OrganizationalDepartment.objects.update_or_create(
+                dept, _ = OrganizationalDepartment.objects.update_or_create(
                     sector=sector,
                     name_ar=dept_ar,
                     defaults={"is_active": True},
                 )
+                approved_dept_ids.append(dept.id)
 
         md_sort, md_ar, md_en, md_depts = MANAGING_DIRECTOR_GROUPING
         md_group, _ = Sector.objects.update_or_create(
@@ -159,12 +155,22 @@ def populate_official_org_departments(apps, schema_editor):
                 "sort_order": md_sort,
             },
         )
+        approved_sector_ids.append(md_group.id)
         for dept_ar in md_depts:
-            OrganizationalDepartment.objects.update_or_create(
+            dept, _ = OrganizationalDepartment.objects.update_or_create(
                 sector=md_group,
                 name_ar=dept_ar,
                 defaults={"is_active": True},
             )
+            approved_dept_ids.append(dept.id)
+
+        # Soft-deactivate legacy/unapproved sectors and departments without deleting referenced records
+        Sector.objects.exclude(id__in=approved_sector_ids).filter(is_active=True).update(
+            is_active=False
+        )
+        OrganizationalDepartment.objects.exclude(id__in=approved_dept_ids).filter(
+            is_active=True
+        ).update(is_active=False)
 
 
 class Migration(migrations.Migration):
