@@ -114,6 +114,12 @@ def remove_group_deadline(*, actor: User, group: TrainingGroup) -> TrainingGroup
     locked.next_scheduled_renewal_date = None
     locked.save(update_fields=["deadline_datetime", "auto_renewal_enabled", "next_scheduled_renewal_date"])
 
+    # Clear active cycle deadline as well so trainees don't see stale cycle deadline
+    GroupRenewalCycle.objects.filter(
+        training_group=locked,
+        cycle_status="Active",
+    ).update(deadline_datetime=None)
+
     # Cancel any already-created future scheduled cycles
     GroupRenewalCycle.objects.filter(
         training_group=locked,

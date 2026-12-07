@@ -115,9 +115,11 @@ class User(AbstractBaseUser):
         related_name="users",
     )
     educational_qualification = models.CharField(max_length=500, validators=[validate_non_empty_text])
+    postgraduate_degrees_json = models.JSONField(null=True, blank=True, default=list)
     address = models.CharField(max_length=500, validators=[validate_non_empty_text])
     date_of_birth = models.DateField(validators=[validate_cairo_past_date])
     service_end_date = models.DateField(null=True, blank=True)
+    expected_retirement_date = models.DateField(null=True, blank=True)
     metro_line = models.ForeignKey(
         "organization.MetroLine",
         null=True,

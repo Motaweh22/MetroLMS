@@ -118,6 +118,63 @@ export const OrganizationCatalogPage: React.FC = () => {
 
   // Inline edit & filters state
   const [editingId, setEditingId] = useState<number | null>(null);
+
+  // Retirement age policy state
+  const [savedRetirementAge, setSavedRetirementAge] = useState<number>(60);
+  const [retirementAgeInput, setRetirementAgeInput] = useState<string>('60');
+  const [totalUsersForRetirement, setTotalUsersForRetirement] = useState<number>(0);
+  const [isUpdatingRetirementAge, setIsUpdatingRetirementAge] = useState<boolean>(false);
+
+  const fetchRetirementSettings = useCallback(async () => {
+    try {
+      const res = await apiClient<{
+        retirementAge?: number;
+        totalUsersCount?: number;
+      }>('/api/admin/organization/retirement-settings');
+      const age = typeof res.retirementAge === 'number' ? res.retirementAge : 60;
+      setSavedRetirementAge(age);
+      setRetirementAgeInput(String(age));
+      if (typeof res.totalUsersCount === 'number') {
+        setTotalUsersForRetirement(res.totalUsersCount);
+      }
+    } catch {
+      // Keep default 60 silently if endpoint unavailable in mock tests
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchRetirementSettings();
+  }, [fetchRetirementSettings]);
+
+  const handleSaveRetirementAge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = parseInt(retirementAgeInput, 10);
+    if (Number.isNaN(parsed) || parsed < 50 || parsed > 75) {
+      toast.error('يرجى إدخال سن تقاعد صحيح بين 50 و 75 سنة.');
+      return;
+    }
+    setIsUpdatingRetirementAge(true);
+    try {
+      const res = await apiClient<{
+        retirementAge: number;
+        updatedUsersCount: number;
+        totalUsersCount: number;
+      }>('/api/admin/organization/retirement-settings', {
+        method: 'PUT',
+        body: JSON.stringify({ retirementAge: parsed }),
+      });
+      setSavedRetirementAge(res.retirementAge);
+      setRetirementAgeInput(String(res.retirementAge));
+      setTotalUsersForRetirement(res.totalUsersCount);
+      toast.success(
+        `تم تحديث سن التقاعد الرسمي إلى ${res.retirementAge} سنة وإعادة حساب تواريخ التقاعد لـ ${res.updatedUsersCount} موظف بنجاح.`
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'تعذر تحديث سن التقاعد.');
+    } finally {
+      setIsUpdatingRetirementAge(false);
+    }
+  };
   const [editNameAr, setEditNameAr] = useState('');
   const [editNameEn, setEditNameEn] = useState('');
   const [editDepartmentId, setEditDepartmentId] = useState<string>('');
@@ -447,6 +504,74 @@ export const OrganizationCatalogPage: React.FC = () => {
           </Button>
         </Link>
       </div>
+
+      {/* Official Retirement Age Policy Control */}
+      <Card className="p-4 sm:p-5 border-primary/20 bg-surface" data-testid="org-retirement-policy-card">
+        <form
+          onSubmit={handleSaveRetirementAge}
+          className="flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+        >
+          <div className="flex items-start gap-3">
+            <span className="w-9 h-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0 mt-0.5">
+              <Icon name="calendar" size="md" />
+            </span>
+            <div>
+              <h2 className="text-sm font-bold text-text-heading">
+                إعدادات سن التقاعد الرسمي
+              </h2>
+              <p className="text-xs text-text-muted mt-0.5 leading-relaxed">
+                يُستخدم تلقائياً لحساب «تاريخ التقاعد المحتمل» والسنوات المتبقية من الرقم القومي. تعديل القيمة يعيد حساب وتحديث تواريخ التقاعد لجميع الموظفين المسجلين ({totalUsersForRetirement}) في قاعدة البيانات والموقع.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <label htmlFor="org-retirement-age-input" className="text-xs font-semibold text-text">
+              سن التقاعد (بالسنوات):
+            </label>
+            <input
+              id="org-retirement-age-input"
+              data-testid="org-retirement-age-input"
+              type="number"
+              min={50}
+              max={75}
+              step={1}
+              dir="ltr"
+              disabled={isUpdatingRetirementAge}
+              value={retirementAgeInput}
+              onChange={(e) => setRetirementAgeInput(e.target.value)}
+              className="w-20 bg-bg text-text text-sm font-bold text-center rounded-lg border border-border focus:border-primary py-1.5 px-2 outline-none"
+            />
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              isLoading={isUpdatingRetirementAge}
+              disabled={
+                isUpdatingRetirementAge ||
+                parseInt(retirementAgeInput, 10) === savedRetirementAge
+              }
+              data-testid="org-retirement-age-save-btn"
+            >
+              حفظ وتحديث البيانات
+            </Button>
+          </div>
+        </form>
+
+        {isUpdatingRetirementAge && (
+          <div
+            className="mt-3 p-3 rounded-lg bg-info/10 border border-info/30 text-xs font-semibold text-text-heading flex items-center gap-2"
+            role="status"
+            aria-live="polite"
+            data-testid="org-retirement-updating-banner"
+          >
+            <Icon name="refresh" size="sm" className="animate-spin text-primary shrink-0" />
+            <span>
+              يرجى انتظار تحديث البيانات... جاري إعادة حساب تواريخ التقاعد لجميع الموظفين في قاعدة البيانات والموقع.
+            </span>
+          </div>
+        )}
+      </Card>
 
       {/* Category Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-border pb-3">

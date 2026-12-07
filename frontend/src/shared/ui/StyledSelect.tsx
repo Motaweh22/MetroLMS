@@ -1,6 +1,15 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '@/shared/ui/Icon';
+
+function normalizeArabicSearch(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي');
+}
 
 export interface SelectOption {
   value: string;
@@ -17,6 +26,8 @@ export interface StyledSelectProps {
   options: SelectOption[];
   placeholder?: string;
   emptyMessage?: string;
+  searchable?: boolean;
+  searchPlaceholder?: string;
   disabled?: boolean;
   hasError?: boolean;
   size?: 'xs' | 'sm' | 'md';
@@ -47,6 +58,8 @@ export const StyledSelect: React.FC<StyledSelectProps> = ({
   options,
   placeholder = 'اختر...',
   emptyMessage = 'لا توجد خيارات متاحة',
+  searchable = false,
+  searchPlaceholder = 'ابحث...',
   disabled = false,
   hasError = false,
   size = 'md',
@@ -54,10 +67,12 @@ export const StyledSelect: React.FC<StyledSelectProps> = ({
   buttonClassName = '',
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
   const [coords, setCoords] = useState<MenuCoords | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLUListElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const updateCoords = useCallback(() => {
     const el = triggerRef.current;
@@ -88,8 +103,14 @@ export const StyledSelect: React.FC<StyledSelectProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setSearchQuery('');
+      return;
+    }
     updateCoords();
+    if (searchable) {
+      requestAnimationFrame(() => searchInputRef.current?.focus());
+    }
 
     const handleClickOutside = (event: MouseEvent) => {
       const target = event.target as Node;
@@ -117,16 +138,21 @@ export const StyledSelect: React.FC<StyledSelectProps> = ({
       window.removeEventListener('resize', handleScrollOrResize);
       window.removeEventListener('scroll', handleScrollOrResize, true);
     };
-  }, [isOpen, updateCoords]);
+  }, [isOpen, searchable, updateCoords]);
 
   const selectedOption = options.find((opt) => opt.value === value);
+
+  const visibleOptions = useMemo(() => {
+    if (!searchable || !searchQuery.trim()) return options;
+    const normQuery = normalizeArabicSearch(searchQuery);
+    return options.filter((opt) => normalizeArabicSearch(opt.label).includes(normQuery));
+  }, [options, searchable, searchQuery]);
 
   const menu =
     isOpen && coords && typeof document !== 'undefined'
       ? createPortal(
-          <ul
+          <div
             ref={menuRef}
-            role="listbox"
             dir="rtl"
             style={{
               position: 'fixed',
@@ -134,42 +160,81 @@ export const StyledSelect: React.FC<StyledSelectProps> = ({
               bottom: coords.bottom,
               left: coords.left,
               width: coords.width,
-              maxHeight: coords.maxHeight,
+              maxHeight: searchable ? Math.max(coords.maxHeight, 260) : coords.maxHeight,
               zIndex: 9999,
             }}
-            className="overflow-y-auto rounded-xl border border-border bg-surface shadow-xl py-1 text-sm"
+            className="flex flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-xl text-sm"
           >
-            {options.length === 0 ? (
-              <li className="px-3 py-2 text-xs text-text-muted text-center">{emptyMessage}</li>
-            ) : (
-              options.map((opt) => {
-                const isSelected = opt.value === value;
-                return (
-                  <li key={`${opt.value}__${opt.label}`} role="option" aria-selected={isSelected}>
+            {searchable && (
+              <div className="p-2 border-b border-border bg-surface shrink-0">
+                <div className="relative">
+                  <Icon
+                    name="search"
+                    size="sm"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none"
+                  />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        setIsOpen(false);
+                        triggerRef.current?.focus();
+                      }
+                    }}
+                    placeholder={searchPlaceholder}
+                    className="w-full bg-bg text-text text-xs rounded-lg border border-border pr-8 pl-7 py-1.5 outline-none focus:border-primary"
+                  />
+                  {searchQuery && (
                     <button
                       type="button"
-                      disabled={opt.disabled}
-                      onClick={() => {
-                        if (opt.disabled) return;
-                        onChange(opt.value);
-                        setIsOpen(false);
-                      }}
-                      className={`w-full text-right px-3 py-2 text-xs sm:text-sm flex items-center justify-between gap-2 transition-colors ${
-                        opt.disabled
-                          ? 'text-text-muted/50 cursor-not-allowed'
-                          : isSelected
-                          ? 'bg-primary/10 text-primary font-semibold cursor-pointer'
-                          : 'text-text hover:bg-bg cursor-pointer'
-                      }`}
+                      onClick={() => setSearchQuery('')}
+                      aria-label="مسح البحث"
+                      className="absolute left-2 top-1/2 -translate-y-1/2 text-text-muted hover:text-text cursor-pointer"
                     >
-                      <span className="truncate">{opt.label}</span>
-                      {isSelected && <Icon name="check" size="sm" className="text-primary shrink-0" />}
+                      <Icon name="close" size="sm" />
                     </button>
-                  </li>
-                );
-              })
+                  )}
+                </div>
+              </div>
             )}
-          </ul>,
+            <ul role="listbox" className="overflow-y-auto py-1 flex-1">
+              {visibleOptions.length === 0 ? (
+                <li className="px-3 py-2 text-xs text-text-muted text-center">
+                  {options.length === 0 ? emptyMessage : 'لا توجد نتائج مطابقة'}
+                </li>
+              ) : (
+                visibleOptions.map((opt) => {
+                  const isSelected = opt.value === value;
+                  return (
+                    <li key={`${opt.value}__${opt.label}`} role="option" aria-selected={isSelected}>
+                      <button
+                        type="button"
+                        disabled={opt.disabled}
+                        onClick={() => {
+                          if (opt.disabled) return;
+                          onChange(opt.value);
+                          setIsOpen(false);
+                        }}
+                        className={`w-full text-right px-3 py-2 text-xs sm:text-sm flex items-center justify-between gap-2 transition-colors ${
+                          opt.disabled
+                            ? 'text-text-muted/50 cursor-not-allowed'
+                            : isSelected
+                            ? 'bg-primary/10 text-primary font-semibold cursor-pointer'
+                            : 'text-text hover:bg-bg cursor-pointer'
+                        }`}
+                      >
+                        <span className="truncate">{opt.label}</span>
+                        {isSelected && <Icon name="check" size="sm" className="text-primary shrink-0" />}
+                      </button>
+                    </li>
+                  );
+                })
+              )}
+            </ul>
+          </div>,
           document.body
         )
       : null;

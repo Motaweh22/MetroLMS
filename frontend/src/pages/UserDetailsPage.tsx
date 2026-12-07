@@ -5,6 +5,8 @@ import type { UserTranscriptDTO, ManagedUserDTO, UserStatus } from '@/core/user-
 import {
   USER_ROLE_LABELS_AR,
   USER_STATUS_LABELS_AR,
+  POSTGRADUATE_DEGREE_LABELS_AR,
+  formatRemainingRetirementAr,
   getUserInitials,
   mergeManagedUserUpdate,
 } from '@/core/user-management/types';
@@ -386,6 +388,21 @@ export const UserDetailsPage: React.FC = () => {
           <div>
             <span className="text-text-muted block text-[11px] mb-0.5">المؤهل الدراسي</span>
             <span className="font-medium text-text">{user.educationalQualification || '—'}</span>
+            {user.postgraduateDegrees && user.postgraduateDegrees.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-1.5" data-testid="user-details-postgraduate-degrees">
+                {user.postgraduateDegrees.map((deg, idx) => (
+                  <span
+                    key={idx}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-primary/10 text-primary border border-primary/20"
+                  >
+                    <span>{POSTGRADUATE_DEGREE_LABELS_AR[deg.degreeType]}:</span>
+                    <span>{deg.title}</span>
+                    {deg.institution && <span className="text-text-muted">({deg.institution})</span>}
+                    {deg.year && <span className="font-mono text-text-muted">[{deg.year}]</span>}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
           <div>
             <span className="text-text-muted block text-[11px] mb-0.5">تاريخ التعيين</span>
@@ -398,6 +415,30 @@ export const UserDetailsPage: React.FC = () => {
             <span className="font-medium text-text" dir="ltr">
               {user.serviceEndDate || 'على رأس العمل'}
             </span>
+          </div>
+          <div>
+            <span className="text-text-muted block text-[11px] mb-0.5">تاريخ التقاعد المحتمل</span>
+            {(() => {
+              const remInfo = formatRemainingRetirementAr(user.expectedRetirementDate);
+              return (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium text-text font-mono" dir="ltr">
+                    {user.expectedRetirementDate || '—'}
+                  </span>
+                  {remInfo && (
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold border ${
+                        remInfo.isReached
+                          ? 'bg-danger-light text-danger border-danger/20'
+                          : 'bg-primary/10 text-primary border-primary/20'
+                      }`}
+                    >
+                      {remInfo.label}
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
           </div>
           <div className="sm:col-span-2">
             <span className="text-text-muted block text-[11px] mb-0.5">العنوان</span>

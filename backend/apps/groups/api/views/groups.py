@@ -165,19 +165,67 @@ class AdminGroupListView(APIView):
     def post(self, request: Request):
         raw_deadline = request.data.get("deadlineDateTime")
         deadline = parse_datetime(raw_deadline) if isinstance(raw_deadline, str) and raw_deadline else None
+        raw_start = request.data.get("startDateTime")
+        start_dt = parse_datetime(raw_start) if isinstance(raw_start, str) and raw_start else None
         auto_renewal, interval = _extract_renewal_fields(request.data)
+        raw_gt = request.data.get("groupType")
+        resolved_group_type = (
+            "reminder"
+            if (auto_renewal and not raw_gt)
+            else _normalize_group_type(raw_gt)
+        )
         try:
             group, cycle = create_training_group(
                 actor=request.user,
                 name=str(request.data.get("name", "")),
                 description=str(request.data.get("description") or ""),
-                group_type=_normalize_group_type(request.data.get("groupType")),
+                group_type=resolved_group_type,
                 auto_renewal_enabled=auto_renewal,
                 interval_days=interval,
                 deadline_datetime=deadline,
             )
         except GroupDomainError as exc:
             return error_response(exc.code, exc.message, exc.status_code)
+
+        extra_fields: list[str] = []
+        raw_ep = str(request.data.get("enrollmentPolicy") or "").strip()
+        if raw_ep in {"open", "approval_required", "invite_only", "closed"}:
+            group.enrollment_policy = raw_ep
+            extra_fields.append("enrollment_policy")
+        raw_pdp = str(request.data.get("postDeadlinePolicy") or "").strip()
+        if raw_pdp in {"keep_no_cert", "hide", "lock_access"}:
+            group.post_deadline_policy = raw_pdp
+            extra_fields.append("post_deadline_policy")
+        raw_max = request.data.get("maxTrainees")
+        if raw_max not in (None, ""):
+            try:
+                parsed_max = int(raw_max)
+                if parsed_max >= 1:
+                    group.max_trainees = parsed_max
+                    extra_fields.append("max_trainees")
+            except (TypeError, ValueError):
+                pass
+        if extra_fields:
+            group.save(update_fields=extra_fields)
+        if start_dt is not None:
+            if timezone.is_naive(start_dt):
+                start_dt = timezone.make_aware(start_dt, timezone.get_current_timezone())
+            cycle.start_datetime = start_dt
+            cycle.save(update_fields=["start_datetime"])
+        if "isEnrollmentOpen" in request.data:
+            import hashlib
+            import secrets
+
+            raw_token = secrets.token_urlsafe(24)
+            GroupQrCode.objects.update_or_create(
+                training_group=group,
+                defaults={
+                    "token_hash": hashlib.sha256(raw_token.encode("utf-8")).digest(),
+                    "is_enabled": bool(request.data.get("isEnrollmentOpen")),
+                    "updated_at": timezone.now(),
+                },
+            )
+
         _sync_group_instructors(
             group,
             request.data.get("primaryInstructorId"),
@@ -292,6 +340,7 @@ class AdminGroupDetailView(APIView):
                 "google_meet": "meet",
                 "other": "other",
                 "link": "other",
+                "pdf": "other",
             }
             validated_resources = []
             for idx, item in enumerate(raw_resources):
@@ -332,25 +381,53 @@ class AdminGroupDetailView(APIView):
         from django.db import transaction
 
         with transaction.atomic():
+            if group.auto_renewal_enabled and group.deadline_datetime and group.interval_days:
+                from datetime import timedelta
+
+                group.next_scheduled_renewal_date = group.deadline_datetime + timedelta(days=int(group.interval_days))
+            elif not group.auto_renewal_enabled or group.deadline_datetime is None:
+                group.next_scheduled_renewal_date = None
             group.save()
-            if "startDateTime" in request.data:
-                raw_st = request.data.get("startDateTime")
-                parsed_st = parse_datetime(raw_st) if isinstance(raw_st, str) and raw_st else None
-                if parsed_st is not None:
-                    active_cycle = (
-                        GroupRenewalCycle.objects.filter(training_group=group, cycle_status="Active")
-                        .order_by("-cycle_number")
-                        .first()
-                        or GroupRenewalCycle.objects.filter(training_group=group).order_by("-cycle_number").first()
-                    )
-                    if active_cycle is not None:
+
+            active_cycle = (
+                GroupRenewalCycle.objects.filter(training_group=group, cycle_status="Active")
+                .order_by("-cycle_number")
+                .first()
+                or GroupRenewalCycle.objects.filter(training_group=group).order_by("-cycle_number").first()
+            )
+            if active_cycle is not None:
+                cycle_fields: list[str] = []
+                if "startDateTime" in request.data:
+                    raw_st = request.data.get("startDateTime")
+                    parsed_st = parse_datetime(raw_st) if isinstance(raw_st, str) and raw_st else None
+                    if parsed_st is not None:
+                        if timezone.is_naive(parsed_st):
+                            parsed_st = timezone.make_aware(parsed_st, timezone.get_current_timezone())
                         active_cycle.start_datetime = parsed_st
-                        active_cycle.save(update_fields=["start_datetime"])
+                        cycle_fields.append("start_datetime")
+                if "deadlineDateTime" in request.data:
+                    active_cycle.deadline_datetime = group.deadline_datetime
+                    cycle_fields.append("deadline_datetime")
+                if cycle_fields:
+                    active_cycle.save(update_fields=cycle_fields)
+
             if "isEnrollmentOpen" in request.data:
-                qr_obj = getattr(group, "qr_code", None)
+                qr_obj = GroupQrCode.objects.filter(training_group=group).first()
                 if qr_obj is not None:
                     qr_obj.is_enabled = bool(request.data.get("isEnrollmentOpen"))
-                    qr_obj.save(update_fields=["is_enabled"])
+                    qr_obj.updated_at = timezone.now()
+                    qr_obj.save(update_fields=["is_enabled", "updated_at"])
+                else:
+                    import hashlib
+                    import secrets
+
+                    raw_token = secrets.token_urlsafe(24)
+                    GroupQrCode.objects.create(
+                        training_group=group,
+                        token_hash=hashlib.sha256(raw_token.encode("utf-8")).digest(),
+                        is_enabled=bool(request.data.get("isEnrollmentOpen")),
+                        updated_at=timezone.now(),
+                    )
             _sync_group_instructors(
                 group,
                 request.data.get("primaryInstructorId") if "primaryInstructorId" in request.data else None,
@@ -565,7 +642,14 @@ class GroupQrRegenerateView(APIView):
             qr, raw_token = regenerate_group_qr(actor=request.user, group=group)
         except GroupDomainError as exc:
             return error_response(exc.code, exc.message, exc.status_code)
-        return success_response({"qrId": qr.id, "token": raw_token, "isEnabled": qr.is_enabled})
+        return success_response(
+            {
+                "qrId": qr.id,
+                "token": raw_token,
+                "newEnrollmentCode": raw_token,
+                "isEnabled": qr.is_enabled,
+            }
+        )
 
 
 class GroupQrJoinView(APIView):
@@ -806,7 +890,7 @@ class MyGroupsView(APIView):
                     "traineeCount": member_counts.get(g.id, 0),
                     "startDateTime": active_cycle.start_datetime if active_cycle else None,
                     "deadlineDateTime": deadline,
-                    "postDeadlinePolicy": "keep_no_cert",
+                    "postDeadlinePolicy": getattr(g, "post_deadline_policy", None) or "keep_no_cert",
                     "renewalSchedule": {
                         "autoRenewalEnabled": g.auto_renewal_enabled,
                         "intervalDays": g.interval_days,
@@ -820,7 +904,7 @@ class MyGroupsView(APIView):
                             "status": "archived" if g.is_archived else "active",
                             "startDateTime": active_cycle.start_datetime,
                             "deadlineDateTime": active_cycle.deadline_datetime,
-                            "postDeadlinePolicy": "keep_no_cert",
+                            "postDeadlinePolicy": getattr(g, "post_deadline_policy", None) or "keep_no_cert",
                         }
                         if active_cycle is not None
                         else None
@@ -1354,7 +1438,9 @@ class AdminGroupJoinRequestsView(APIView):
             {
                 **GroupJoinRequestSerializer(r).data,
                 "userName": r.user.full_name,
+                "userEmail": r.user.email or r.user.phone_e164,
                 "userPhone": r.user.phone_e164,
+                "reviewedAt": r.decided_at.isoformat() if r.decided_at else None,
                 "status": r.request_status.lower(),
             }
             for r in qs
@@ -1442,6 +1528,14 @@ def _load_materials_manifest(group_id: int) -> dict:
                 if isinstance(f, dict) and _repair_material_file_record(f, group_id=group_id):
                     dirty = True
             for fld in data["folders"]:
+                is_vis = bool(
+                    fld.get("isVisibleToTrainees")
+                    if "isVisibleToTrainees" in fld
+                    else fld.get("isVisible", True)
+                )
+                fld["isVisible"] = is_vis
+                fld["isVisibleToTrainees"] = is_vis
+                fld["filesCount"] = len(fld.get("files", []))
                 for f in fld.get("files", []):
                     if isinstance(f, dict) and _repair_material_file_record(f, group_id=group_id):
                         dirty = True
@@ -1520,12 +1614,21 @@ class AdminGroupMaterialFoldersView(APIView):
             return error_response("VALIDATION_ERROR", "اسم المجلد مطلوب.", status.HTTP_400_BAD_REQUEST)
 
         manifest = _load_materials_manifest(group_id)
+        raw_vis = (
+            request.data.get("isVisibleToTrainees")
+            if "isVisibleToTrainees" in request.data
+            else request.data.get("isVisible", True)
+        )
+        is_vis = bool(raw_vis)
         folder = {
             "id": f"FLD-{uuid.uuid4().hex[:8]}",
             "groupId": str(group_id),
+            "parentId": request.data.get("parentId") or None,
             "name": name,
             "order": _safe_int(request.data.get("order"), len(manifest["folders"]) + 1),
-            "isVisible": bool(request.data.get("isVisible", True)),
+            "isVisible": is_vis,
+            "isVisibleToTrainees": is_vis,
+            "filesCount": 0,
             "createdAt": timezone.now().isoformat(),
             "files": [],
         }
@@ -1553,10 +1656,17 @@ class AdminGroupMaterialFolderDetailView(APIView):
             if fld["id"] == folder_id:
                 if "name" in request.data and str(request.data["name"]).strip():
                     fld["name"] = str(request.data["name"]).strip()
-                if "isVisible" in request.data:
-                    fld["isVisible"] = bool(request.data["isVisible"])
+                if "isVisible" in request.data or "isVisibleToTrainees" in request.data:
+                    raw_vis = (
+                        request.data.get("isVisibleToTrainees")
+                        if "isVisibleToTrainees" in request.data
+                        else request.data.get("isVisible")
+                    )
+                    fld["isVisible"] = bool(raw_vis)
+                    fld["isVisibleToTrainees"] = bool(raw_vis)
                 if "order" in request.data:
                     fld["order"] = _safe_int(request.data["order"], fld.get("order", 1))
+                fld["filesCount"] = len(fld.get("files") or [])
                 _save_materials_manifest(group_id, manifest)
                 return success_response(fld)
         return error_response("RESOURCE_NOT_FOUND", "المجلد غير موجود.", status.HTTP_404_NOT_FOUND)
@@ -2070,7 +2180,7 @@ class GroupQrToggleView(APIView):
             raw_token = secrets.token_urlsafe(24)
             qr = GroupQrCode.objects.create(
                 training_group=group,
-                token_hash=hashlib.sha256(raw_token.encode("utf-8")).hexdigest(),
+                token_hash=hashlib.sha256(raw_token.encode("utf-8")).digest(),
                 is_enabled=is_open,
                 updated_at=now,
             )

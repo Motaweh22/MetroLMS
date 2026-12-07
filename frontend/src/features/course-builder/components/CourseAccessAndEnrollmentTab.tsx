@@ -20,6 +20,7 @@ import { useToast } from '@/shared/ui/Toast';
 export interface CourseAccessAndEnrollmentTabProps {
   course: Course;
   onChange: (updatedCourse: Course) => void;
+  audienceSlot?: React.ReactNode;
 }
 
 const ACCESS_MODE_OPTIONS: Array<{
@@ -66,6 +67,7 @@ function toLocalDateTimeInput(isoString: string | null | undefined): string {
 export const CourseAccessAndEnrollmentTab: React.FC<CourseAccessAndEnrollmentTabProps> = ({
   course,
   onChange,
+  audienceSlot,
 }) => {
   const toast = useToast();
   const accessMode: CourseVisibilityMode = course.accessMode || 'targeted';
@@ -235,6 +237,24 @@ export const CourseAccessAndEnrollmentTab: React.FC<CourseAccessAndEnrollmentTab
 
   return (
     <div className="space-y-6" data-testid="access-enrollment-tab">
+      <div
+        className="p-4 rounded-2xl border border-border/80 bg-surface shadow-xs flex flex-wrap items-center justify-between gap-3 text-xs"
+        data-testid="system-identity-bar"
+      >
+        <div className="flex items-center gap-3">
+          <span className="text-text-muted">معرف المقرر الثابت:</span>
+          <Badge variant="primary" className="font-mono font-bold text-xs">
+            {course.id}
+          </Badge>
+          <span className="text-text-muted">المحاضر المسؤول:</span>
+          <strong className="text-text-heading">{course.lecturerName || 'غير معين'}</strong>
+        </div>
+        <div className="flex items-center gap-4 text-text-muted">
+          <span>المسجلين: <strong className="text-text-heading">{course.enrollmentCount || 0}</strong></span>
+          <span>التقييم: <strong className="text-warning-dark">{course.rating || 0} ★</strong></span>
+        </div>
+      </div>
+
       {/* 1. Visibility & Access Mode */}
       <section className="bg-surface rounded-2xl border border-border p-6 shadow-xs space-y-4">
         <div className="flex items-center justify-between gap-3 pb-3 border-b border-border/70">
@@ -278,6 +298,9 @@ export const CourseAccessAndEnrollmentTab: React.FC<CourseAccessAndEnrollmentTab
           })}
         </div>
       </section>
+
+      {/* Target Audience (directly beneath Access Mode) */}
+      {audienceSlot}
 
       {/* 2. Linked Training Groups & Direct Enrolled Members */}
       <section className="bg-surface rounded-2xl border border-border p-6 shadow-xs space-y-5">

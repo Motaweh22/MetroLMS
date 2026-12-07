@@ -252,6 +252,7 @@ class CourseSerializer(serializers.ModelSerializer):
     externalResources = serializers.SerializerMethodField()
     modules = serializers.SerializerMethodField()
     chapters = serializers.SerializerMethodField()
+    title = serializers.SerializerMethodField()
     courseZipPolicy = serializers.SerializerMethodField()
     refresherConfig = serializers.SerializerMethodField()
     hasRefresherVersion = serializers.SerializerMethodField()
@@ -310,6 +311,12 @@ class CourseSerializer(serializers.ModelSerializer):
             "updatedAt",
         ]
 
+    def get_title(self, obj: Course) -> str:
+        draft = self._get_draft(obj)
+        if draft is not None and draft.title_snapshot:
+            return draft.title_snapshot
+        return obj.title
+
     def get_isUpdatePendingApproval(self, obj: Course) -> bool:
         if obj.lifecycle_status != "Published":
             return False
@@ -351,32 +358,44 @@ class CourseSerializer(serializers.ModelSerializer):
         return None
 
     def _get_draft(self, obj: Course):
-        if not hasattr(obj, "_ser_draft"):
+        cache = getattr(self, "_draft_cache", None)
+        if cache is None:
+            cache = {}
+            self._draft_cache = cache
+        if obj.pk not in cache:
             if _can_serializer_use_draft(obj, self.context):
-                obj._ser_draft = CourseDraft.objects.filter(course=obj).first()
+                cache[obj.pk] = CourseDraft.objects.filter(course=obj).first()
             else:
-                obj._ser_draft = None
-        return obj._ser_draft
+                cache[obj.pk] = None
+        return cache[obj.pk]
 
     def _get_latest_pub(self, obj: Course):
-        if not hasattr(obj, "_ser_pub"):
-            obj._ser_pub = PublishedCourseVersion.objects.filter(course=obj).order_by("-version_number").first()
-        return obj._ser_pub
+        cache = getattr(self, "_pub_cache", None)
+        if cache is None:
+            cache = {}
+            self._pub_cache = cache
+        if obj.pk not in cache:
+            cache[obj.pk] = PublishedCourseVersion.objects.filter(course=obj).order_by("-version_number").first()
+        return cache[obj.pk]
 
     def _get_active_refs(self, obj: Course) -> list:
-        if not hasattr(obj, "_ser_refs"):
+        cache = getattr(self, "_refs_cache", None)
+        if cache is None:
+            cache = {}
+            self._refs_cache = cache
+        if obj.pk not in cache:
             from apps.media.models import MediaContentReference
 
             draft = self._get_draft(obj)
             if draft is not None:
-                obj._ser_refs = list(
+                cache[obj.pk] = list(
                     MediaContentReference.objects.filter(
                         course_draft=draft, detached_at__isnull=True
                     ).select_related("media_asset")
                 )
             else:
                 pub = self._get_latest_pub(obj)
-                obj._ser_refs = (
+                cache[obj.pk] = (
                     list(
                         MediaContentReference.objects.filter(
                             published_version=pub, detached_at__isnull=True
@@ -385,7 +404,7 @@ class CourseSerializer(serializers.ModelSerializer):
                     if pub is not None
                     else []
                 )
-        return obj._ser_refs
+        return cache[obj.pk]
 
     def _total_duration_seconds(self, obj: Course) -> int:
         modules = self.get_modules(obj)
@@ -684,7 +703,7 @@ class CourseSerializer(serializers.ModelSerializer):
                         item_dict["driveFileId"] = gd_id
                         item_dict["url"] = f"https://drive.google.com/file/d/{gd_id}/preview"
                 items_out.append(item_dict)
-            result.append({"id": str(m.id), "title": m.title, "order": getattr(m, "sort_order", None) or idx, "items": items_out})
+            result.append({"id": str(m.id), "title": m.title, "order": idx, "items": items_out})
         obj._ser_modules = result
         return result
 

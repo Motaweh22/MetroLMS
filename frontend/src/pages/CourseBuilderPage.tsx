@@ -77,11 +77,11 @@ export const CourseBuilderPage: React.FC = () => {
   const builderTabs = useMemo(
     () =>
       [
-        { id: 'metadata', label: 'البيانات الأساسية', icon: 'courses' },
-        { id: 'requirements', label: 'المتطلبات والمصادر', icon: 'bookOpen' },
+        { id: 'metadata', label: 'البيانات الأساسية', icon: 'fileText' },
+        { id: 'requirements', label: 'المتطلبات والمصادر', icon: 'clipboardList' },
         { id: 'team', label: 'المحاضرون والتواصل', icon: 'users' },
         { id: 'access', label: 'التسجيل والوصول', icon: 'shield' },
-        { id: 'curriculum', label: 'هيكل المنهج والمحتوى', icon: 'courses' },
+        { id: 'curriculum', label: 'هيكل المنهج والمحتوى', icon: 'layers' },
         { id: 'downloads', label: 'سياسات التنزيل والملفات', icon: 'download' },
         { id: 'refresher', label: 'النسخة التذكيرية', icon: 'refreshCw' },
         {
@@ -706,6 +706,15 @@ export const CourseBuilderPage: React.FC = () => {
         <CourseAccessAndEnrollmentTab
           course={course}
           onChange={(updated) => setCourse(updated)}
+          audienceSlot={
+            <MetadataEditor
+              course={course}
+              onChange={(updated) => setCourse(updated)}
+              availableCourses={availableCourses}
+              isAdmin={isDirectPublisher}
+              sectionFilter="audience"
+            />
+          }
         />
       ) : (
         <div className="bg-white rounded-2xl border border-border p-6 shadow-xs">

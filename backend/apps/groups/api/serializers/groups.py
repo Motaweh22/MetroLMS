@@ -698,7 +698,18 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
                         else 0
                     ),
                     "completedCount": course_stats.get(int(c["courseId"]), {}).get("completed", 0),
-                    "timeRemainingText": "منتهية الصلاحية" if (obj.is_archived or is_deadline_passed) else "متاحة",
+                    "timeRemainingText": (
+                        "منتهية الصلاحية"
+                        if (
+                            obj.is_archived
+                            or (
+                                _is_iso_deadline_expired(c.get("customDeadlineDateTime"))
+                                if _is_iso_deadline_expired(c.get("customDeadlineDateTime")) is not None
+                                else is_deadline_passed
+                            )
+                        )
+                        else "متاحة"
+                    ),
                     "effective": {
                         "hasStartOverride": bool(c.get("customStartDateTime")),
                         "hasDeadlineOverride": bool(c.get("customDeadlineDateTime")),

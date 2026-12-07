@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { apiClient } from '@/core/api/apiClient';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { canActorManageTargetAccount } from '@/core/permissions/policy';
@@ -13,14 +13,26 @@ import {
   formatMaritalStatusByGender,
   detectGenderFromNationalId,
   detectDateOfBirthFromNationalId,
+  calculateExpectedRetirementDate,
+  formatRemainingRetirementAr,
   type CreateUserRequestDTO,
   type ManagedUserDTO,
+  type PostgraduateDegreeItem,
   type UserGender,
   type UserRole,
   type UserStatus,
 } from '@/core/user-management/types';
 import { userManagementApi } from '../services/userManagementApi';
 import { StyledSelect } from './StyledSelect';
+import {
+  EMPTY_PRIMARY_QUALIFICATION,
+  PostgraduateDegreesEditor,
+  PrimaryQualificationFields,
+  formatPrimaryQualification,
+  validatePostgraduateDegrees,
+  validatePrimaryQualification,
+  type PrimaryQualificationValue,
+} from './PostgraduateDegreesEditor';
 import { PasswordStrengthPanel } from './PasswordStrengthPanel';
 import {
   getEgyptMobileLiveError,
@@ -56,7 +68,8 @@ interface FormState {
   nationalId: string;
   dateOfBirth: string;
   address: string;
-  educationalQualification: string;
+  primaryQualification: PrimaryQualificationValue;
+  postgraduateDegrees: PostgraduateDegreeItem[];
   maritalStatusId: string;
   militaryServiceStatusId: string;
   appointmentDate: string;
@@ -84,6 +97,7 @@ interface FormErrors {
   dateOfBirth?: string;
   address?: string;
   educationalQualification?: string;
+  postgraduateDegrees?: string;
   appointmentDate?: string;
   serviceEndDate?: string;
   metroLineId?: string;
@@ -105,7 +119,8 @@ const INITIAL_FORM_STATE: FormState = {
   nationalId: '',
   dateOfBirth: '',
   address: '',
-  educationalQualification: '',
+  primaryQualification: { ...EMPTY_PRIMARY_QUALIFICATION },
+  postgraduateDegrees: [],
   maritalStatusId: '',
   militaryServiceStatusId: '',
   appointmentDate: '',
@@ -203,21 +218,10 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
   const [departmentRecords, setDepartmentRecords] = useState<CatalogItem[]>([]);
   const [jobTitleRecords, setJobTitleRecords] = useState<CatalogItem[]>([]);
   const [leadershipTitleOptions, setLeadershipTitleOptions] = useState<string[]>([]);
+  const [retirementAge, setRetirementAge] = useState<number>(60);
   const [catalogLoadError, setCatalogLoadError] = useState<string | null>(null);
   const [hasEdited, setHasEdited] = useState(false);
   const [phoneTouched, setPhoneTouched] = useState(false);
-  const [isJobDropdownOpen, setIsJobDropdownOpen] = useState(false);
-  const jobDropdownRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (jobDropdownRef.current && !jobDropdownRef.current.contains(event.target as Node)) {
-        setIsJobDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
 
   const isExternalTraining = formData.sectorKey === EXTERNAL_SECTOR_VALUE;
 
@@ -244,15 +248,6 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
       .filter(Boolean);
   }, [jobTitleRecords, departmentsForSelectedSector, formData.department, isExternalTraining]);
 
-  const filteredJobTitles = useMemo(() => {
-    const query = formData.jobTitle.trim();
-    if (!query || jobTitleOptionsForSelectedDept.includes(query)) {
-      return jobTitleOptionsForSelectedDept;
-    }
-    const matches = jobTitleOptionsForSelectedDept.filter((t) => t.includes(query));
-    return matches.length > 0 ? matches : jobTitleOptionsForSelectedDept;
-  }, [formData.jobTitle, jobTitleOptionsForSelectedDept]);
-
   const availableRoleOptions = useMemo<UserRole[]>(() => {
     const candidateRoles: UserRole[] = ['super_admin', 'admin', 'assistant_admin', 'lecturer', 'user'];
     const actorRole = currentUser?.role || 'admin';
@@ -273,8 +268,12 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
       apiClient<{ departments?: CatalogItem[] }>('/api/admin/organization/departments?activeOnly=true'),
       apiClient<{ jobTitles?: CatalogItem[] }>('/api/admin/organization/job-titles?activeOnly=true'),
       apiClient<{ leadershipTitles?: CatalogItem[] }>('/api/admin/organization/leadership-titles?activeOnly=true'),
-    ]).then(([maritalRes, militaryRes, lineRes, sectorRes, deptRes, jobRes, leadershipRes]) => {
+      apiClient<{ retirementAge?: number }>('/api/admin/organization/retirement-settings'),
+    ]).then(([maritalRes, militaryRes, lineRes, sectorRes, deptRes, jobRes, leadershipRes, retirementRes]) => {
       if (!active) return;
+      if (retirementRes.status === 'fulfilled' && typeof retirementRes.value.retirementAge === 'number') {
+        setRetirementAge(retirementRes.value.retirementAge);
+      }
       if (sectorRes.status === 'rejected' || deptRes.status === 'rejected' || jobRes.status === 'rejected') {
         setCatalogLoadError('تعذر تحميل بيانات الهيكل التنظيمي من قاعدة البيانات. يرجى المحاولة لاحقاً.');
       }
@@ -333,6 +332,16 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
     });
   };
 
+  const expectedRetirementDate = useMemo(
+    () => calculateExpectedRetirementDate(formData.nationalId, formData.dateOfBirth, retirementAge),
+    [formData.nationalId, formData.dateOfBirth, retirementAge]
+  );
+
+  const remainingRetirement = useMemo(
+    () => formatRemainingRetirementAr(expectedRetirementDate),
+    [expectedRetirementDate]
+  );
+
   const visibleMilitaryStatuses = useMemo(() => {
     if (formData.gender === 'female') {
       const na = militaryStatuses.filter((m) => m.code === 'not_applicable');
@@ -385,8 +394,14 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
       errs.address = 'يرجى إدخال العنوان';
     }
 
-    if (!formData.educationalQualification.trim()) {
-      errs.educationalQualification = 'يرجى إدخال المؤهل الدراسي';
+    const primaryQualErr = validatePrimaryQualification(formData.primaryQualification);
+    if (primaryQualErr) {
+      errs.educationalQualification = primaryQualErr;
+    }
+
+    const postgradErr = validatePostgraduateDegrees(formData.postgraduateDegrees);
+    if (postgradErr) {
+      errs.postgraduateDegrees = postgradErr;
     }
 
     if (!isExternalTraining && !formData.metroLineId) {
@@ -476,7 +491,15 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
         nationalId: formData.nationalId.trim(),
         dateOfBirth: formData.dateOfBirth,
         address: formData.address.trim(),
-        educationalQualification: formData.educationalQualification.trim(),
+        educationalQualification: formatPrimaryQualification(formData.primaryQualification),
+        postgraduateDegrees: formData.postgraduateDegrees
+          .filter((d) => d.title.trim())
+          .map((d) => ({
+            degreeType: d.degreeType,
+            title: d.title.trim(),
+            institution: d.institution?.trim() || '',
+            year: d.year?.trim() || '',
+          })),
         maritalStatusId: formData.maritalStatusId || undefined,
         militaryServiceStatusId: formData.militaryServiceStatusId || undefined,
         appointmentDate: formData.appointmentDate,
@@ -812,11 +835,12 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
           dataTestId="add-user-sector-input"
           disabled={isSubmitting}
           value={formData.sectorKey}
-          placeholder="— اختر القطاع أو متدرب خارجي —"
+          searchable
+          searchPlaceholder="ابحث عن القطاع..."
+          placeholder="اختر القطاع أو متدرب خارجي"
           emptyMessage="لا توجد قطاعات مسجلة"
           onChange={(nextSectorKey) => {
             setHasEdited(true);
-            setIsJobDropdownOpen(false);
             if (nextSectorKey === EXTERNAL_SECTOR_VALUE) {
               setFormData((prev) => ({
                 ...prev,
@@ -864,110 +888,50 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
               disabled={isSubmitting || !formData.sectorKey}
               hasError={Boolean(errors.department)}
               value={formData.department}
-              placeholder={formData.sectorKey ? '— بدون إدارة (غير محدد) —' : 'اختر القطاع أولاً'}
+              searchable
+              searchPlaceholder="ابحث عن الإدارة..."
+              placeholder={formData.sectorKey ? 'اختر الإدارة' : 'يرجى اختيار قطاع أولاً'}
               emptyMessage="لا توجد إدارات تابعة لهذا القطاع"
               onChange={(nextDept) => {
                 updateField('department', nextDept);
                 updateField('jobTitle', '');
-                setIsJobDropdownOpen(false);
               }}
-              options={[
-                { value: '', label: '— بدون إدارة (غير محدد) —' },
-                ...departmentOptions.map((dept) => ({ value: dept, label: dept })),
-              ]}
+              options={departmentOptions.map((dept) => ({ value: dept, label: dept }))}
             />
             {errors.department && (
               <span className="text-[11px] text-danger">{errors.department}</span>
             )}
           </div>
 
-          <div className="flex flex-col gap-1.5 relative" ref={jobDropdownRef}>
+          <div className="flex flex-col gap-1.5">
             <label htmlFor="add-user-job" className="text-xs font-semibold text-text">
               المسمى الوظيفي{' '}
               {formData.department.trim() ? (
                 <span className="text-danger" aria-hidden="true">*</span>
               ) : (
-                <span className="text-text-muted font-normal">(غير متاح بدون قطاع)</span>
+                <span className="text-text-muted font-normal">(غير متاح بدون إدارة)</span>
               )}
             </label>
-            <div className="relative">
-              <input
-                id="add-user-job"
-                data-testid="add-user-job-input"
-                type="text"
-                role="combobox"
-                aria-expanded={isJobDropdownOpen}
-                aria-controls="metro-job-titles-listbox"
-                autoComplete="off"
-                required={Boolean(formData.department.trim())}
-                disabled={isSubmitting || !formData.department.trim()}
-                placeholder={
-                  formData.department.trim()
-                    ? 'اختر المسمى الوظيفي'
-                    : 'اختر قطاعاً أولاً لتحديد المسمى الوظيفي'
-                }
-                value={formData.jobTitle}
-                onFocus={() => setIsJobDropdownOpen(true)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') setIsJobDropdownOpen(false);
-                }}
-                onChange={(e) => {
-                  updateField('jobTitle', e.target.value);
-                  setIsJobDropdownOpen(true);
-                }}
-                className={inputClass(errors.jobTitle, 'pl-9')}
-              />
-              <button
-                type="button"
-                tabIndex={-1}
-                disabled={isSubmitting || !formData.department.trim()}
-                onClick={() => setIsJobDropdownOpen((prev) => !prev)}
-                aria-label="عرض قائمة المسميات الوظيفية"
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text transition-colors p-0.5"
-              >
-                <Icon
-                  name="chevronDown"
-                  size="sm"
-                  className={`transition-transform duration-150 ${isJobDropdownOpen ? 'rotate-180' : ''}`}
-                />
-              </button>
-            </div>
-            {isJobDropdownOpen && (
-              <ul
-                id="metro-job-titles-listbox"
-                role="listbox"
-                className="absolute top-full left-0 right-0 z-30 mt-1 max-h-52 overflow-y-auto rounded-lg border border-border bg-surface shadow-lg py-1 text-sm"
-              >
-                {filteredJobTitles.length === 0 ? (
-                  <li className="px-3 py-2 text-xs text-text-muted text-center">
-                    لا توجد مسميات وظيفية مسجلة لهذه الإدارة
-                  </li>
-                ) : (
-                  filteredJobTitles.map((title) => {
-                    const isSelected = formData.jobTitle === title;
-                    return (
-                      <li key={title} role="option" aria-selected={isSelected}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            updateField('jobTitle', title);
-                            setIsJobDropdownOpen(false);
-                          }}
-                          className={`w-full text-right px-3 py-2 flex items-center justify-between transition-colors ${
-                            isSelected
-                              ? 'bg-primary/10 text-primary font-semibold'
-                              : 'text-text hover:bg-bg'
-                          }`}
-                        >
-                          <span>{title}</span>
-                          {isSelected && <Icon name="check" size="sm" className="text-primary" />}
-                        </button>
-                      </li>
-                    );
-                  })
-                )}
-              </ul>
-            )}
+            <StyledSelect
+              id="add-user-job"
+              dataTestId="add-user-job-input"
+              disabled={isSubmitting || !formData.department.trim()}
+              hasError={Boolean(errors.jobTitle)}
+              value={formData.jobTitle}
+              searchable
+              searchPlaceholder="ابحث عن المسمى الوظيفي..."
+              placeholder={
+                formData.department.trim()
+                  ? 'اختر المسمى الوظيفي'
+                  : 'يرجى اختيار إدارة أولاً'
+              }
+              emptyMessage="لا توجد مسميات وظيفية مسجلة لهذه الإدارة"
+              onChange={(val) => updateField('jobTitle', val)}
+              options={jobTitleOptionsForSelectedDept.map((title) => ({
+                value: title,
+                label: title,
+              }))}
+            />
             {errors.jobTitle && <span className="text-[11px] text-danger">{errors.jobTitle}</span>}
           </div>
 
@@ -981,10 +945,10 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
               disabled={isSubmitting}
               value={formData.leadershipTitle}
               onChange={(val) => updateField('leadershipTitle', val)}
-              placeholder="— بدون (فارغ) —"
+              placeholder="بدون"
               emptyMessage="لا توجد مسميات قيادية"
               options={[
-                { value: '', label: '— بدون (فارغ) —' },
+                { value: '', label: 'بدون' },
                 ...leadershipTitleOptions.map((title) => ({ value: title, label: title })),
               ]}
             />
@@ -1074,6 +1038,42 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
               <span className="text-[11px] text-danger">{errors.serviceEndDate}</span>
             )}
           </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="add-user-expected-retirement" className="text-xs font-semibold text-text">
+              تاريخ التقاعد المحتمل{' '}
+              <span className="text-text-muted text-[11px] font-normal">
+                (تلقائي على سن {retirementAge} سنة)
+              </span>
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id="add-user-expected-retirement"
+                data-testid="add-user-expected-retirement-input"
+                type="text"
+                disabled
+                tabIndex={-1}
+                dir={expectedRetirementDate ? 'ltr' : 'rtl'}
+                value={expectedRetirementDate || ''}
+                placeholder="يُحسب تلقائياً من الرقم القومي"
+                className={`${INPUT_BASE} border-border bg-bg-alt/60 text-text-muted pointer-events-none select-none cursor-not-allowed flex-1 ${
+                  expectedRetirementDate ? 'text-left font-mono' : 'text-right'
+                }`}
+              />
+              {remainingRetirement && (
+                <span
+                  data-testid="add-user-remaining-retirement-badge"
+                  className={`shrink-0 px-2.5 py-2 rounded-lg text-xs font-bold border whitespace-nowrap ${
+                    remainingRetirement.isReached
+                      ? 'bg-danger-light text-danger border-danger/20'
+                      : 'bg-primary/10 text-primary border-primary/20'
+                  }`}
+                >
+                  {remainingRetirement.label}
+                </span>
+              )}
+            </div>
+          </div>
         </div>
       </SectionWrapper>
 
@@ -1085,25 +1085,31 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
         iconName="award"
       >
         <div className="grid grid-cols-1 gap-4">
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="add-user-qualification" className="text-xs font-semibold text-text">
-              المؤهل الدراسي <span className="text-danger" aria-hidden="true">*</span>
-            </label>
-            <input
-              id="add-user-qualification"
-              data-testid="add-user-qualification-input"
-              type="text"
-              required
-              disabled={isSubmitting}
-              placeholder="مثال: بكالوريوس هندسة القوى الكهربائية"
-              value={formData.educationalQualification}
-              onChange={(e) => updateField('educationalQualification', e.target.value)}
-              className={inputClass(errors.educationalQualification)}
-            />
-            {errors.educationalQualification && (
-              <span className="text-[11px] text-danger">{errors.educationalQualification}</span>
-            )}
-          </div>
+          <PrimaryQualificationFields
+            value={formData.primaryQualification}
+            onChange={(next) => {
+              updateField('primaryQualification', next);
+              if (errors.educationalQualification) {
+                setErrors((prev) => ({ ...prev, educationalQualification: undefined }));
+              }
+            }}
+            disabled={isSubmitting}
+            error={errors.educationalQualification}
+            testIdPrefix="add-user-qual"
+          />
+
+          <PostgraduateDegreesEditor
+            value={formData.postgraduateDegrees}
+            onChange={(next) => {
+              updateField('postgraduateDegrees', next);
+              if (errors.postgraduateDegrees) {
+                setErrors((prev) => ({ ...prev, postgraduateDegrees: undefined }));
+              }
+            }}
+            disabled={isSubmitting}
+            error={errors.postgraduateDegrees}
+            testIdPrefix="add-user-postgrad"
+          />
         </div>
       </SectionWrapper>
 
@@ -1242,7 +1248,7 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
                   autoComplete="new-password"
                   required
                   disabled={isSubmitting}
-                  dir="ltr"
+                  dir={formData.password ? 'ltr' : 'rtl'}
                   placeholder="8 أحرف على الأقل (حرف كبير وصغير ورقم)"
                   value={formData.password}
                   onChange={(e) => {
@@ -1258,7 +1264,10 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
                           : undefined,
                     }));
                   }}
-                  className={inputClass(errors.password, 'text-left font-mono')}
+                  className={inputClass(
+                    errors.password,
+                    formData.password ? 'text-left font-mono' : 'text-right'
+                  )}
                 />
                 {errors.password && (
                   <span className="text-[11px] text-danger" data-testid="add-user-password-error">
@@ -1278,7 +1287,7 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
                   autoComplete="new-password"
                   required
                   disabled={isSubmitting}
-                  dir="ltr"
+                  dir={formData.confirmPassword ? 'ltr' : 'rtl'}
                   placeholder="أعد إدخال كلمة المرور"
                   value={formData.confirmPassword}
                   onChange={(e) => {
@@ -1293,7 +1302,10 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
                           : undefined,
                     }));
                   }}
-                  className={inputClass(errors.confirmPassword, 'text-left font-mono')}
+                  className={inputClass(
+                    errors.confirmPassword,
+                    formData.confirmPassword ? 'text-left font-mono' : 'text-right'
+                  )}
                 />
                 {errors.confirmPassword && (
                   <span className="text-[11px] text-danger" data-testid="add-user-confirm-password-error">

@@ -11,9 +11,16 @@ import { QRCodeModal } from '@/shared/ui/QRCodeModal';
 export interface CourseHeroProps {
   course: Course;
   enrollmentState?: UseEnrollCourseResult;
+  enrolledCountOverride?: number;
+  onEnrolledCountClick?: () => void;
 }
 
-export const CourseHero: React.FC<CourseHeroProps> = ({ course, enrollmentState }) => {
+export const CourseHero: React.FC<CourseHeroProps> = ({
+  course,
+  enrollmentState,
+  enrolledCountOverride,
+  onEnrolledCountClick,
+}) => {
   const { user } = useAuth();
   const { previewRole } = useRolePreview();
   const fallbackHook = useEnrollCourse(enrollmentState ? undefined : course.id);
@@ -61,6 +68,26 @@ export const CourseHero: React.FC<CourseHeroProps> = ({ course, enrollmentState 
             <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-white/10 text-white/90 border border-white/20">
               {course.chapters?.length || 0} وحدات دراسية
             </span>
+            {onEnrolledCountClick ? (
+              <button
+                type="button"
+                onClick={onEnrolledCountClick}
+                data-testid="hero-enrollment-count"
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-white/20 hover:bg-white/30 text-white border border-white/30 transition-colors cursor-pointer"
+                title="استعراض قائمة المتدربين المسجلين ونسب إنجازهم"
+              >
+                <Icon name="users" size="sm" />
+                <span>{enrolledCountOverride ?? course.enrollmentCount ?? 0} مسجل في الدورة</span>
+              </button>
+            ) : (
+              <span
+                data-testid="hero-enrollment-count"
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-white/15 text-white border border-white/25"
+              >
+                <Icon name="users" size="sm" />
+                <span>{enrolledCountOverride ?? course.enrollmentCount ?? 0} مسجل في الدورة</span>
+              </span>
+            )}
           </div>
 
           <h1 className="cd-hero-title">{course.title}</h1>
@@ -102,7 +129,7 @@ export const CourseHero: React.FC<CourseHeroProps> = ({ course, enrollmentState 
               title="عرض رمز QR المباشر للمقرر"
               data-testid="hero-qr-code-btn"
             >
-              <Icon name="link" size="sm" />
+              <Icon name="qrCode" size="sm" />
               <span>رمز QR</span>
             </button>
 

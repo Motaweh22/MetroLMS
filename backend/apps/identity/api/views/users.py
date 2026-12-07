@@ -206,6 +206,32 @@ def _resolve_user_org_labels(user: User) -> tuple[str, str]:
     return str(details["department"] or ""), str(details["jobTitle"] or "")
 
 
+def _sanitize_postgraduate_degrees(raw: object) -> list[dict[str, str]]:
+    if not isinstance(raw, list):
+        return []
+    cleaned: list[dict[str, str]] = []
+    for item in raw[:20]:
+        if not isinstance(item, dict):
+            continue
+        deg_type = str(item.get("degreeType") or item.get("degree_type") or "").strip().lower()
+        if deg_type not in {"masters", "phd"}:
+            continue
+        title = str(item.get("title") or "").strip()[:255]
+        if not title:
+            continue
+        institution = str(item.get("institution") or "").strip()[:255]
+        year = str(item.get("year") or "").strip()[:10]
+        cleaned.append(
+            {
+                "degreeType": deg_type,
+                "title": title,
+                "institution": institution,
+                "year": year,
+            }
+        )
+    return cleaned
+
+
 def _serialize_managed_user(
     user: User,
     *,
@@ -246,8 +272,12 @@ def _serialize_managed_user(
         "dateOfBirth": user.date_of_birth.isoformat() if user.date_of_birth else None,
         "appointmentDate": user.appointment_date.isoformat() if user.appointment_date else None,
         "serviceEndDate": user.service_end_date.isoformat() if user.service_end_date else None,
+        "expectedRetirementDate": (
+            user.expected_retirement_date.isoformat() if getattr(user, "expected_retirement_date", None) else None
+        ),
         "address": user.address or "",
         "educationalQualification": user.educational_qualification or "",
+        "postgraduateDegrees": list(getattr(user, "postgraduate_degrees_json", None) or []),
         "maritalStatusId": user.marital_status_id,
         "maritalStatus": _format_marital_status_for_gender(user.marital_status, user.gender),
         "militaryServiceStatusId": user.military_service_status_id,
@@ -298,6 +328,7 @@ class ProfileView(APIView):
         user_data["serviceEndDate"] = user.service_end_date.isoformat() if user.service_end_date else None
         user_data["address"] = user.address or ""
         user_data["educationalQualification"] = user.educational_qualification or ""
+        user_data["postgraduateDegrees"] = list(getattr(user, "postgraduate_degrees_json", None) or [])
         user_data["maritalStatus"] = _format_marital_status_for_gender(user.marital_status, user.gender)
         user_data["militaryServiceStatus"] = (
             user.military_service_status.name_ar if user.military_service_status else ""
@@ -566,6 +597,15 @@ class AdminUserListView(APIView):
         )
         name_en = str(raw_name_en).strip()[:255] or None
 
+        from apps.organization.services.org_service import compute_expected_retirement_date
+
+        expected_retirement_date = compute_expected_retirement_date(
+            national_id=national_id,
+            date_of_birth=dob,
+        )
+
+        postgraduate_degrees = _sanitize_postgraduate_degrees(request.data.get("postgraduateDegrees"))
+
         try:
             with transaction.atomic():
                 user = User.objects.create_user(
@@ -578,9 +618,11 @@ class AdminUserListView(APIView):
                     appointment_date=appointment_date,
                     military_service_status=military_obj,
                     educational_qualification=educational_qualification,
+                    postgraduate_degrees_json=postgraduate_degrees,
                     address=address,
                     date_of_birth=dob,
                     service_end_date=service_end_date,
+                    expected_retirement_date=expected_retirement_date,
                     metro_line=metro_line_obj,
                     registration_type=registration_type,
                     role_id=role_id,
@@ -724,6 +766,8 @@ class AdminUserDeleteView(APIView):
             if not qual:
                 return error_response("VALIDATION_ERROR", "المؤهل الدراسي مطلوب.", status.HTTP_400_BAD_REQUEST)
             target.educational_qualification = qual
+        if "postgraduateDegrees" in data:
+            target.postgraduate_degrees_json = _sanitize_postgraduate_degrees(data.get("postgraduateDegrees"))
 
         if "gender" in data:
             target.gender = _normalize_gender(data.get("gender"), national_id=target.national_id or "")
@@ -818,6 +862,13 @@ class AdminUserDeleteView(APIView):
                 "تاريخ انتهاء الخدمة لا يمكن أن يسبق تاريخ التعيين.",
                 status.HTTP_400_BAD_REQUEST,
             )
+
+        from apps.organization.services.org_service import compute_expected_retirement_date
+
+        target.expected_retirement_date = compute_expected_retirement_date(
+            national_id=target.national_id,
+            date_of_birth=target.date_of_birth,
+        )
 
         try:
             target.full_clean()
@@ -986,8 +1037,9 @@ class AdminUserRoleView(APIView):
             details_snapshot={"oldRole": old_role, "newRole": mapped_role},
         )
         dept_name, job_name = _resolve_user_org_labels(target)
+        org_details = _resolve_user_org_details(target)
         return success_response(
-            _serialize_managed_user(target, department=dept_name, job_title=job_name)
+            _serialize_managed_user(target, department=dept_name, job_title=job_name, org_details=org_details)
         )
 
     def put(self, request: Request, user_id: int):
@@ -1038,8 +1090,9 @@ class AdminUserStatusView(APIView):
             details_snapshot={"oldStatus": old_status, "newStatus": mapped_status},
         )
         dept_name, job_name = _resolve_user_org_labels(target)
+        org_details = _resolve_user_org_details(target)
         return success_response(
-            _serialize_managed_user(target, department=dept_name, job_title=job_name)
+            _serialize_managed_user(target, department=dept_name, job_title=job_name, org_details=org_details)
         )
 
     def put(self, request: Request, user_id: int):
@@ -1226,8 +1279,14 @@ class AdminUserTranscriptView(APIView):
             "dateOfBirth": target.date_of_birth.isoformat() if target.date_of_birth else None,
             "appointmentDate": target.appointment_date.isoformat() if target.appointment_date else None,
             "serviceEndDate": target.service_end_date.isoformat() if target.service_end_date else None,
+            "expectedRetirementDate": (
+                target.expected_retirement_date.isoformat()
+                if getattr(target, "expected_retirement_date", None)
+                else None
+            ),
             "address": target.address or "",
             "educationalQualification": target.educational_qualification or "",
+            "postgraduateDegrees": list(getattr(target, "postgraduate_degrees_json", None) or []),
             "maritalStatus": _format_marital_status_for_gender(target.marital_status, target.gender),
             "militaryServiceStatus": (
                 target.military_service_status.name_ar if target.military_service_status else ""

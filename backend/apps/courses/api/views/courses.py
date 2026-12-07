@@ -410,8 +410,9 @@ class LecturerCourseDetailView(APIView):
 
             CourseAudienceDepartment.objects.filter(course=course).delete()
             CourseAudienceJobTitle.objects.filter(course=course).delete()
-            from apps.courses.models import CourseAudienceLeadership
+            from apps.courses.models import CourseAudienceLeadership, CourseAudienceSector
 
+            CourseAudienceSector.objects.filter(course=course).delete()
             CourseAudienceLeadership.objects.filter(course=course).delete()
             CourseAudienceMetroLine.objects.filter(course=course).delete()
             CourseAssistantLecturer.objects.filter(course=course).delete()
@@ -586,47 +587,55 @@ class LecturerCourseDraftView(APIView):
                 else None,
             )
             _purge_unreferenced_course_media(previous_draft_asset_ids)
+            update_fields = ["updated_at"]
             if course.lifecycle_status == "Draft":
-                update_fields = ["updated_at"]
-                new_desc = request.data.get("description")
                 course.title = draft.title_snapshot
                 update_fields.append("title")
-                if new_desc is not None:
-                    course.description = str(new_desc)
-                    update_fields.append("description")
-                if "level" in request.data and request.data.get("level") is not None:
-                    course.level = str(request.data.get("level"))[:32]
-                    update_fields.append("level")
-                if "estimatedHours" in request.data:
-                    raw_eh = request.data.get("estimatedHours")
-                    try:
-                        course.estimated_hours = round(float(raw_eh), 1) if raw_eh not in (None, "") else None
-                        update_fields.append("estimated_hours")
-                    except (TypeError, ValueError):
-                        pass
-                if (
-                    "prerequisiteCourseIds" in request.data
-                    or "prerequisiteCourseId" in request.data
-                    or "knowledgePrerequisites" in request.data
-                ):
-                    existing_prereq = course.prerequisites_json if isinstance(course.prerequisites_json, dict) else {}
-                    prereq_ids = existing_prereq.get("prerequisiteCourseIds", [])
-                    if "prerequisiteCourseIds" in request.data and isinstance(request.data.get("prerequisiteCourseIds"), list):
-                        prereq_ids = [str(x) for x in request.data["prerequisiteCourseIds"] if x is not None]
-                    elif "prerequisiteCourseId" in request.data:
-                        single_p = request.data.get("prerequisiteCourseId")
-                        prereq_ids = [str(single_p)] if single_p else []
-                    knowledge_list = existing_prereq.get("knowledgePrerequisites", [])
-                    if "knowledgePrerequisites" in request.data and isinstance(request.data.get("knowledgePrerequisites"), list):
-                        knowledge_list = [str(x).strip() for x in request.data["knowledgePrerequisites"] if str(x).strip()]
-                    course.prerequisites_json = {
-                        "prerequisiteCourseIds": prereq_ids,
-                        "knowledgePrerequisites": knowledge_list,
-                    }
-                    update_fields.append("prerequisites_json")
-                if "externalResources" in request.data and isinstance(request.data.get("externalResources"), list):
-                    course.external_resources_json = request.data.get("externalResources")
-                    update_fields.append("external_resources_json")
+            new_desc = request.data.get("description")
+            if new_desc is not None:
+                course.description = str(new_desc)
+                update_fields.append("description")
+            if "level" in request.data and request.data.get("level") is not None:
+                course.level = str(request.data.get("level"))[:32]
+                update_fields.append("level")
+            if "estimatedHours" in request.data:
+                raw_eh = request.data.get("estimatedHours")
+                try:
+                    parsed_eh = float(raw_eh) if raw_eh not in (None, "") else None
+                    course.estimated_hours = round(parsed_eh, 1) if parsed_eh and parsed_eh > 0 else None
+                    update_fields.append("estimated_hours")
+                except (TypeError, ValueError):
+                    pass
+            if (
+                "prerequisiteCourseIds" in request.data
+                or "prerequisiteCourseId" in request.data
+                or "knowledgePrerequisites" in request.data
+                or "prerequisites" in request.data
+            ):
+                existing_prereq = course.prerequisites_json if isinstance(course.prerequisites_json, dict) else {}
+                prereq_ids = existing_prereq.get("prerequisiteCourseIds", [])
+                if "prerequisiteCourseIds" in request.data and isinstance(request.data.get("prerequisiteCourseIds"), list):
+                    prereq_ids = [str(x) for x in request.data["prerequisiteCourseIds"] if x is not None]
+                elif "prerequisiteCourseId" in request.data:
+                    single_p = request.data.get("prerequisiteCourseId")
+                    prereq_ids = [str(single_p)] if single_p else []
+                knowledge_list = existing_prereq.get("knowledgePrerequisites", [])
+                raw_kp = (
+                    request.data.get("knowledgePrerequisites")
+                    if "knowledgePrerequisites" in request.data
+                    else request.data.get("prerequisites")
+                )
+                if isinstance(raw_kp, list):
+                    knowledge_list = [str(x).strip() for x in raw_kp if str(x).strip()]
+                course.prerequisites_json = {
+                    "prerequisiteCourseIds": prereq_ids,
+                    "knowledgePrerequisites": knowledge_list,
+                }
+                update_fields.append("prerequisites_json")
+            if "externalResources" in request.data and isinstance(request.data.get("externalResources"), list):
+                course.external_resources_json = request.data.get("externalResources")
+                update_fields.append("external_resources_json")
+            if len(update_fields) > 1:
                 course.save(update_fields=list(dict.fromkeys(update_fields)))
             if request.user.role_id in {"developer", "super_admin", "admin"}:
                 staff_update_fields: list[str] = []

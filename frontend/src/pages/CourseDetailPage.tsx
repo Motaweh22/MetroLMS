@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { getEffectiveRefresherChapters } from '@/core/courses/refresher';
 import { useCourseDetail } from '@/features/courses/hooks/useCourseDetail';
@@ -7,6 +7,7 @@ import { useAuth } from '@/features/auth';
 import { useRolePreview } from '@/core/auth/useRolePreview';
 import { CourseHero } from '@/features/courses/components/CourseHero';
 import { CourseCurriculum } from '@/features/courses/components/CourseCurriculum';
+import { CourseEnrolledTraineesModal } from '@/features/courses/components/CourseEnrolledTraineesCard';
 import { Button } from '@/shared/ui/Button';
 import { Icon } from '@/shared/ui/Icon';
 import { Badge } from '@/shared/ui/Badge';
@@ -55,6 +56,27 @@ export const CourseDetailPage: React.FC = () => {
         version: 'refresher',
       }).toString()}`
     : '';
+
+  const [resolvedEnrolledCount, setResolvedEnrolledCount] = useState<number | null>(null);
+  const [enrolledModalOpen, setEnrolledModalOpen] = useState<boolean>(false);
+  const canViewEnrolledTrainees = Boolean(
+    user &&
+      user.role !== 'user' &&
+      previewRole !== 'assistant_lecturer' &&
+      ['developer', 'super_admin', 'admin', 'assistant_admin', 'lecturer'].includes(user.role)
+  );
+  const canLinkToUserProfile = Boolean(
+    user && ['developer', 'super_admin', 'admin', 'assistant_admin'].includes(user.role)
+  );
+  const displayedEnrolledCount = useMemo(() => {
+    if (resolvedEnrolledCount !== null) return resolvedEnrolledCount;
+    const base = Number(course?.enrollmentCount ?? 0);
+    return isSuccess ? Math.max(base, 1) : base;
+  }, [resolvedEnrolledCount, course?.enrollmentCount, isSuccess]);
+
+  const openEnrolledModal = useCallback(() => {
+    setEnrolledModalOpen(true);
+  }, []);
 
   // Loading State
   if (isLoading) {
@@ -196,7 +218,12 @@ export const CourseDetailPage: React.FC = () => {
       )}
 
       {/* Main Course Hero Banner */}
-      <CourseHero course={effectiveCourse || course} enrollmentState={enrollmentResult} />
+      <CourseHero
+        course={effectiveCourse || course}
+        enrollmentState={enrollmentResult}
+        enrolledCountOverride={displayedEnrolledCount}
+        onEnrolledCountClick={canViewEnrolledTrainees ? openEnrolledModal : undefined}
+      />
 
       {/* Detailed Course Overview Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -218,64 +245,7 @@ export const CourseDetailPage: React.FC = () => {
             </div>
           )}
 
-          {/* Prerequisites Section (if any defined) */}
-          {((course.knowledgePrerequisites && course.knowledgePrerequisites.length > 0) ||
-            (course.prerequisiteCourseIds && course.prerequisiteCourseIds.length > 0) ||
-            course.prerequisiteCourseId) && (
-            <div className="bg-surface rounded-xl border border-border p-5 space-y-4 shadow-xs" data-testid="detail-prerequisites-card">
-              <div className="flex items-center gap-2 text-text-heading font-bold text-sm">
-                <Icon name="bookOpen" size="sm" className="text-primary-dark" />
-                <span>متطلبات ومقدمات الالتحاق بالدورة</span>
-              </div>
-
-              {/* Free-text Knowledge Prerequisites */}
-              {course.knowledgePrerequisites && course.knowledgePrerequisites.length > 0 && (
-                <div className="space-y-2">
-                  <span className="text-xs font-semibold text-text-muted block">
-                    المتطلبات المعرفية والمهارات الموصى بها:
-                  </span>
-                  <div className="flex flex-wrap gap-2">
-                    {course.knowledgePrerequisites.map((req, idx) => (
-                      <span
-                        key={idx}
-                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-neutral-light text-text-heading border border-border text-xs font-medium"
-                      >
-                        <span>● {req}</span>
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Prerequisite Courses */}
-              {((course.prerequisiteCourseIds && course.prerequisiteCourseIds.length > 0) || course.prerequisiteCourseId) && (
-                <div className="space-y-2 pt-2 border-t border-border/60">
-                  <span className="text-xs font-semibold text-text-muted block">
-                    المقررات التدريبية السابقة المعتمدة:
-                  </span>
-                  <div className="flex flex-wrap gap-2">
-                    {(course.prerequisiteCourseIds || [course.prerequisiteCourseId!]).map((cId) => (
-                      <Link
-                        key={cId}
-                        to={`/courses/${cId}`}
-                        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary-dark border border-primary/20 text-xs font-bold transition-colors"
-                      >
-                        <Badge variant="primary" className="text-[10px] font-mono">
-                          {cId}
-                        </Badge>
-                        <span>استعراض المقرر السابق ↗</span>
-                      </Link>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Course Curriculum Accordion */}
-          <CourseCurriculum chapters={(effectiveCourse || course).chapters} />
-
-          {/* Course-Level External Resources */}
+          {/* Course-Level External Resources (directly beneath Description) */}
           {course.externalResources && course.externalResources.length > 0 && (
             <div className="bg-surface rounded-xl border border-border p-5 shadow-xs" data-testid="detail-course-resources-card">
               <ExternalResourcesList
@@ -285,6 +255,9 @@ export const CourseDetailPage: React.FC = () => {
               />
             </div>
           )}
+
+          {/* Course Curriculum Accordion */}
+          <CourseCurriculum chapters={(effectiveCourse || course).chapters} />
 
           {/* Course Discussions & Comments */}
           <CourseCommentsSection
@@ -337,11 +310,63 @@ export const CourseDetailPage: React.FC = () => {
             </div>
           </div>
 
+          {/* Prerequisites Card (beneath Lecturer in sidebar) */}
+          {((course.knowledgePrerequisites && course.knowledgePrerequisites.length > 0) ||
+            (course.prerequisiteCourseIds && course.prerequisiteCourseIds.length > 0) ||
+            course.prerequisiteCourseId) && (
+            <div className="bg-surface rounded-xl border border-border p-5 space-y-4 shadow-xs" data-testid="detail-prerequisites-card">
+              <div className="flex items-center gap-2 text-text-heading font-bold text-sm">
+                <Icon name="clipboardList" size="sm" className="text-primary-dark" />
+                <span>متطلبات ومقدمات الالتحاق بالدورة</span>
+              </div>
+
+              {course.knowledgePrerequisites && course.knowledgePrerequisites.length > 0 && (
+                <div className="space-y-2">
+                  <span className="text-xs font-semibold text-text-muted block">
+                    المتطلبات المعرفية والمهارات الموصى بها:
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {course.knowledgePrerequisites.map((req, idx) => (
+                      <span
+                        key={idx}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-neutral-light text-text-heading border border-border text-xs font-medium"
+                      >
+                        <span>● {req}</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {((course.prerequisiteCourseIds && course.prerequisiteCourseIds.length > 0) || course.prerequisiteCourseId) && (
+                <div className="space-y-2 pt-2 border-t border-border/60">
+                  <span className="text-xs font-semibold text-text-muted block">
+                    المقررات التدريبية السابقة المعتمدة:
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {(course.prerequisiteCourseIds || [course.prerequisiteCourseId!]).map((cId) => (
+                      <Link
+                        key={cId}
+                        to={`/courses/${cId}`}
+                        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary-dark border border-primary/20 text-xs font-bold transition-colors"
+                      >
+                        <Badge variant="primary" className="text-[10px] font-mono">
+                          {cId}
+                        </Badge>
+                        <span>استعراض المقرر السابق ↗</span>
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Course Enrollment & Program Status Card */}
           <div className="bg-surface rounded-xl border border-border p-5 space-y-4 shadow-xs" data-testid="course-enrollment-card">
             <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-3">
               <div className="flex items-center gap-2 text-text-heading font-bold text-sm">
-                <Icon name="fileText" size="sm" className="text-primary-dark" />
+                <Icon name="activity" size="sm" className="text-primary-dark" />
                 <span>حالة البرنامج في المنظومة</span>
               </div>
               {isEnrolled && (
@@ -350,6 +375,30 @@ export const CourseDetailPage: React.FC = () => {
                 </Badge>
               )}
             </div>
+
+            <div className="flex items-center justify-between rounded-lg bg-neutral-light/70 border border-border/70 px-3.5 py-2.5 text-xs">
+              <div className="flex items-center gap-2 text-text-muted font-semibold">
+                <Icon name="users" size="sm" className="text-primary-dark" />
+                <span>عدد المسجلين في الدورة</span>
+              </div>
+              <span className="font-extrabold text-text-heading tabular-nums" data-testid="sidebar-enrollment-count">
+                {displayedEnrolledCount} متدرب
+              </span>
+            </div>
+
+            {canViewEnrolledTrainees && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                leftIcon="users"
+                onClick={openEnrolledModal}
+                className="w-full justify-center font-bold text-xs"
+                data-testid="sidebar-view-enrolled-btn"
+              >
+                عرض المسجلين ونسب الإنجاز
+              </Button>
+            )}
 
             <p className="text-xs text-text-muted leading-relaxed">
               هذا البرنامج متاح للاستعراض والقراءة الكاملة لجميع الفصول والوحدات التدريبية المعتمدة.
@@ -496,6 +545,19 @@ export const CourseDetailPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Enrolled Trainees & Progress Floating Modal (Authorized Roles Only) */}
+      {canViewEnrolledTrainees && user && (
+        <CourseEnrolledTraineesModal
+          isOpen={enrolledModalOpen}
+          onClose={() => setEnrolledModalOpen(false)}
+          courseId={course.id}
+          courseTitle={course.title}
+          userRole={user.role}
+          canLinkToUserProfile={canLinkToUserProfile}
+          onTotalEnrolledResolved={setResolvedEnrolledCount}
+        />
+      )}
 
       {/* Context-Aware Floating WhatsApp Contacts */}
       <WhatsAppFloatingFab

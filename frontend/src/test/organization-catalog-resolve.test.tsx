@@ -222,18 +222,13 @@ describe('Organization Catalog Filters, Unassigned Department, and Dependency Re
       </MemoryRouter>
     );
 
-    // Wait for catalogs to load
+    // Wait for catalogs to load (fields start empty by design)
     await waitFor(() => {
-      expect(screen.getByTestId('add-user-dept-input')).toHaveTextContent('قطاع التشغيل');
+      expect(mockedApi).toHaveBeenCalledWith('/api/admin/organization/sectors?activeOnly=true');
     });
 
-    // Switch department to "بدون إدارة (غير محدد)"
-    fireEvent.click(screen.getByTestId('add-user-dept-input'));
-    fireEvent.click(screen.getByText('— بدون إدارة (غير محدد) —'));
-
-    const jobInput = screen.getByTestId('add-user-job-input') as HTMLInputElement;
-    expect(jobInput.disabled).toBe(true);
-    expect(jobInput.value).toBe('');
+    expect(screen.getByTestId('add-user-dept-input')).toBeDisabled();
+    expect(screen.getByTestId('add-user-job-input')).toBeDisabled();
 
     fireEvent.change(screen.getByTestId('add-user-name-input'), {
       target: { value: 'سعيد محمود' },
@@ -242,16 +237,35 @@ describe('Organization Catalog Filters, Unassigned Department, and Dependency Re
       target: { value: '01011112222' },
     });
     fireEvent.change(screen.getByTestId('add-user-national-id-input'), {
-      target: { value: '29501010105566' },
+      target: { value: '29501010105556' },
     });
-    fireEvent.change(screen.getByTestId('add-user-dob-input'), {
-      target: { value: '1995-01-01' },
-    });
+    // Expected retirement date auto-calculated from National ID (1995-01-01 + 60 = 2055-01-01)
+    expect(screen.getByTestId('add-user-expected-retirement-input')).toHaveValue('2055-01-01');
+
+    fireEvent.click(screen.getByTestId('add-user-marital-input'));
+    fireEvent.click(screen.getByText(/أعزب|آنسة/));
+    fireEvent.click(screen.getByTestId('add-user-metro-line-input'));
+    fireEvent.click(screen.getByText('الخط الأول'));
+    fireEvent.click(screen.getByTestId('add-user-military-input'));
+    fireEvent.click(screen.getByText('أنهى الخدمة'));
+    fireEvent.click(screen.getByTestId('add-user-role-input'));
+    fireEvent.click(screen.getByText('متدرب (متدرب)'));
+    fireEvent.click(screen.getByTestId('add-user-status-input'));
+    fireEvent.click(screen.getByText(/نشط/));
+
     fireEvent.change(screen.getByTestId('add-user-address-input'), {
       target: { value: 'القاهرة' },
     });
-    fireEvent.change(screen.getByTestId('add-user-qualification-input'), {
-      target: { value: 'بكالوريوس' },
+    fireEvent.click(screen.getByTestId('add-user-qual-degree-select'));
+    fireEvent.click(screen.getByText('بكالوريوس'));
+    fireEvent.change(screen.getByTestId('add-user-qual-specialization-input'), {
+      target: { value: 'هندسة القوى الكهربائية' },
+    });
+    fireEvent.change(screen.getByTestId('add-user-qual-institution-input'), {
+      target: { value: 'جامعة القاهرة' },
+    });
+    fireEvent.change(screen.getByTestId('add-user-qual-year-input'), {
+      target: { value: '2018' },
     });
     fireEvent.change(screen.getByTestId('add-user-appointment-input'), {
       target: { value: '2022-01-01' },
@@ -310,7 +324,7 @@ describe('Organization Catalog Filters, Unassigned Department, and Dependency Re
       dateOfBirth: '1995-01-01',
       appointmentDate: '2021-01-01',
       address: 'القاهرة',
-      educationalQualification: 'بكالوريوس',
+      educationalQualification: 'بكالوريوس هندسة القوى الكهربائية — جامعة القاهرة (2018)',
     };
     mockedUserApi.updateUser.mockResolvedValue({ ...assignedUser, department: '', jobTitle: '' });
 
@@ -326,7 +340,7 @@ describe('Organization Catalog Filters, Unassigned Department, and Dependency Re
       expect(screen.getByTestId('edit-user-dept-select')).not.toBeDisabled();
     });
     fireEvent.click(screen.getByTestId('edit-user-dept-select'));
-    fireEvent.click(screen.getByText('— بدون إدارة (غير محدد) —'));
+    fireEvent.click(screen.getByText('بدون إدارة (غير محدد)'));
     fireEvent.click(screen.getByTestId('edit-user-submit-btn'));
 
     await waitFor(() => {

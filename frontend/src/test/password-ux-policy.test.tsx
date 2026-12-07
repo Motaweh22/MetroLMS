@@ -68,13 +68,13 @@ describe('Admin-managed Password UX & Policy', () => {
 
     const pwInput = screen.getByTestId('add-user-password-input') as HTMLInputElement;
     const confirmInput = screen.getByTestId('add-user-confirm-password-input') as HTMLInputElement;
-    expect(pwInput.value.length).toBe(12);
-    expect(confirmInput.value).toBe(pwInput.value);
-    expect(screen.getByTestId('add-user-password-strength-label')).toHaveTextContent('قوية');
+    expect(pwInput.value).toBe('');
+    expect(confirmInput.value).toBe('');
 
     fireEvent.click(screen.getByTestId('add-user-generate-password-btn'));
     expect(pwInput.value.length).toBe(12);
     expect(confirmInput.value).toBe(pwInput.value);
+    expect(screen.getByTestId('add-user-password-strength-label')).toHaveTextContent('قوية');
 
     fireEvent.click(screen.getByTestId('add-user-copy-password-btn'));
     await waitFor(() => {

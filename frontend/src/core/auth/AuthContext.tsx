@@ -262,7 +262,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // before successful server revalidation. Protected content remains inaccessible.
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(
-    import.meta.env.DEV ? hasInitialToken : true
+    isDemoAuthMode() ? hasInitialToken : true
   );
   const [error, setError] = useState<string | null>(null);
 
@@ -365,13 +365,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsLoading(true);
 
     // =========================================================================
-    // PRODUCTION COOKIE-FIRST BOOTSTRAP PATH (D-AUTH-01 / T-1.3.1 Critical Remediation)
+    // COOKIE-FIRST BOOTSTRAP PATH (D-AUTH-01 / Production & Real-Backend Dev)
     // =========================================================================
-    // In production builds, authentication is established and validated exclusively
-    // via Django HttpOnly session cookies (credentials: 'same-origin').
-    // Proactively purge obsolete prototype mock tokens from Web Storage before
-    // server revalidation. Server response from GET /api/auth/me is the sole authority.
-    if (!import.meta.env.DEV) {
+    // Whenever running against the real Django backend (production OR local dev
+    // without Demo/Test mock mode), authentication is established and validated
+    // exclusively via Django HttpOnly session cookies (credentials: 'same-origin').
+    // Server response from GET /api/auth/me is the sole authority.
+    if (!isDemoAuthMode()) {
       // 1. Proactively purge obsolete active prototype mock session from client storage
       authStorage.clearSession();
 

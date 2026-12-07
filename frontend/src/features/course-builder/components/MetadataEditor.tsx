@@ -18,7 +18,7 @@ export interface MetadataEditorProps {
   availableCourses?: Course[];
   availableLecturers?: Array<{ id: string; name: string; email?: string; phone?: string; department?: string }>;
   isAdmin?: boolean;
-  sectionFilter?: 'all' | 'basic' | 'requirements' | 'team';
+  sectionFilter?: 'all' | 'basic' | 'audience' | 'requirements' | 'team';
 }
 
 const BRAND_COVER_COLORS = [
@@ -93,6 +93,7 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
   sectionFilter = 'all',
 }) => {
   const showBasic = sectionFilter === 'all' || sectionFilter === 'basic';
+  const showAudience = sectionFilter === 'all' || sectionFilter === 'audience';
   const showRequirements = sectionFilter === 'all' || sectionFilter === 'requirements';
   const showTeam = sectionFilter === 'all' || sectionFilter === 'team';
 
@@ -494,23 +495,25 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
       {/* ======================================================== */}
       {/* Read-Only System Identity Header                         */}
       {/* ======================================================== */}
-      <div
-        className="p-4 rounded-2xl border border-border/80 bg-surface shadow-xs flex flex-wrap items-center justify-between gap-3 text-xs"
-        data-testid="system-identity-bar"
-      >
-        <div className="flex items-center gap-3">
-          <span className="text-text-muted">معرف المقرر الثابت:</span>
-          <Badge variant="primary" className="font-mono font-bold text-xs">
-            {course.id}
-          </Badge>
-          <span className="text-text-muted">المحاضر المسؤول:</span>
-          <strong className="text-text-heading">{course.lecturerName || 'غير معين'}</strong>
+      {sectionFilter !== 'audience' && (
+        <div
+          className="p-4 rounded-2xl border border-border/80 bg-surface shadow-xs flex flex-wrap items-center justify-between gap-3 text-xs"
+          data-testid="system-identity-bar"
+        >
+          <div className="flex items-center gap-3">
+            <span className="text-text-muted">معرف المقرر الثابت:</span>
+            <Badge variant="primary" className="font-mono font-bold text-xs">
+              {course.id}
+            </Badge>
+            <span className="text-text-muted">المحاضر المسؤول:</span>
+            <strong className="text-text-heading">{course.lecturerName || 'غير معين'}</strong>
+          </div>
+          <div className="flex items-center gap-4 text-text-muted">
+            <span>المسجلين: <strong className="text-text-heading">{course.enrollmentCount || 0}</strong></span>
+            <span>التقييم: <strong className="text-warning-dark">{course.rating || 0} ★</strong></span>
+          </div>
         </div>
-        <div className="flex items-center gap-4 text-text-muted">
-          <span>المسجلين: <strong className="text-text-heading">{course.enrollmentCount || 0}</strong></span>
-          <span>التقييم: <strong className="text-warning-dark">{course.rating || 0} ★</strong></span>
-        </div>
-      </div>
+      )}
 
       {/* ======================================================== */}
       {/* Instructor Assignment & Governance Section               */}
@@ -740,8 +743,8 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
       >
         <SectionHeader
           icon="users"
-          title="المستوى التدريبي والجمهور المستهدف"
-          subtitle="تحديد المستوى الفني وساعات التدريب والوظائف المؤهلة للالتحاق"
+          title="المستوى التدريبي وساعات التدريب"
+          subtitle="تحديد المستوى الفني والمدة التقديرية للدورة التدريبية"
         />
 
         <div className="space-y-5">
@@ -781,23 +784,45 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
                 inputMode="numeric"
                 min={1}
                 max={200}
-                value={course.estimatedHours || 4}
+                placeholder="مثال: 4"
+                value={course.estimatedHours && course.estimatedHours > 0 ? course.estimatedHours : ''}
                 onKeyDown={(e) => blockInvalidNumberKeys(e, false)}
-                onChange={(e) => handleFieldChange('estimatedHours', Number(e.target.value) || 1)}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  handleFieldChange('estimatedHours', raw === '' ? 0 : Number(raw));
+                }}
                 className="w-full px-3.5 py-2.5 text-sm bg-surface border border-border rounded-xl text-text focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
                 data-testid="builder-hours-input"
               />
             </div>
           </div>
+        </div>
+      </section>
+      </>
+      )}
 
-          {/* Progressive Disclosure Audience Sections (Collapsed by Default) */}
-          <div className="space-y-2.5 pt-3 border-t border-border/60">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-text-heading">الجمهور المستهدف</span>
-              <span className="text-[11px] text-text-muted">
-                تظهر الدورة للمتدرب إذا طابق أحد الاختيارات التالية
-              </span>
-            </div>
+      {/* ======================================================== */}
+      {/* Section B2 — Target Audience (Shown in Access & Enrollment) */}
+      {/* ======================================================== */}
+      {showAudience && (
+      <section
+        className="bg-surface rounded-2xl border border-border p-6 shadow-xs space-y-5"
+        data-testid="section-target-audience"
+        aria-label="الجمهور المستهدف"
+      >
+        <SectionHeader
+          icon="users"
+          title="الجمهور المستهدف"
+          subtitle="تحديد القطاعات والإدارات والوظائف وخطوط المترو والصفات القيادية المؤهلة للالتحاق"
+        />
+
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-text-heading">معايير الاستهداف</span>
+            <span className="text-[11px] text-text-muted">
+              تظهر الدورة للمتدرب إذا طابق جميع المعايير المحددة
+            </span>
+          </div>
 
             {(course.accessMode === 'all_trainees' || course.accessMode === 'hidden') && (
               <div
@@ -1040,9 +1065,7 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
             searchPlaceholder="ابحث عن صفة قيادية..."
             dataTestId="audience-leadership-modal"
           />
-        </div>
       </section>
-      </>
       )}
 
       {/* ======================================================== */}

@@ -38,9 +38,11 @@ from apps.organization.services.org_service import (
     create_historical_training_record,
     delete_catalog_record,
     get_catalog_usage_map,
+    get_configured_retirement_age,
     inspect_catalog_dependencies,
     link_department_job_title,
     resolve_catalog_dependencies,
+    update_retirement_age_and_recalculate,
     upsert_department_track,
 )
 from shared.api import error_response, success_response
@@ -628,4 +630,47 @@ class CatalogResolveDependenciesView(APIView):
                 status.HTTP_404_NOT_FOUND,
             )
         return success_response(result)
+
+
+class RetirementSettingsView(APIView):
+    """GET / PUT /api/admin/organization/retirement-settings."""
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [IsAuthenticated()]
+        return [IsAuthenticated(), has_capability("permissions.configure_departments")()]
+
+    def get(self, request: Request):
+        from apps.identity.models import User
+        from apps.organization.models import OrganizationPolicySettings
+
+        age = get_configured_retirement_age()
+        row = OrganizationPolicySettings.objects.filter(pk=1).first()
+        return success_response(
+            {
+                "retirementAge": age,
+                "totalUsersCount": User.objects.count(),
+                "updatedAt": row.updated_at.isoformat() if row and row.updated_at else None,
+            }
+        )
+
+    def put(self, request: Request):
+        raw_age = request.data.get("retirementAge")
+        try:
+            retirement_age = int(raw_age)
+        except (TypeError, ValueError):
+            return error_response(
+                "VALIDATION_ERROR",
+                "يرجى إدخال سن تقاعد صحيح (رقم صحيح بين 50 و 75 سنة).",
+                status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            result = update_retirement_age_and_recalculate(
+                retirement_age=retirement_age,
+                actor=request.user,
+            )
+        except OrganizationValidationError as exc:
+            return error_response("VALIDATION_ERROR", str(exc), status.HTTP_400_BAD_REQUEST)
+        return success_response(result)
+
 

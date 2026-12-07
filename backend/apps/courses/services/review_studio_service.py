@@ -503,18 +503,23 @@ def _convert_patched_chapters_to_modules(chapters: list[Any]) -> list[dict[str, 
             ext_url = "" if (media_id or raw_url.startswith("/api/media/")) else raw_url
             lessons_out.append(
                 {
+                    "id": item.get("id"),
                     "title": item.get("title") or "درس جديد",
+                    "description": item.get("description"),
                     "lessonType": item.get("lessonType") or item.get("type") or "video",
                     "sortOrder": item.get("sortOrder", l_idx),
                     "durationSeconds": max(0, int(dur_sec or 0)),
                     "externalVideoUrl": ext_url or None,
                     "mediaId": media_id,
                     "downloadPolicy": item.get("downloadPolicy") or ("immediate" if item.get("canDownload") else "never"),
+                    "externalResources": item.get("externalResources"),
+                    "completionPolicy": item.get("completionPolicy"),
                     "quiz": item.get("quiz"),
                 }
             )
         modules_out.append(
             {
+                "id": ch.get("id"),
                 "title": ch.get("title") or "فصل جديد",
                 "sortOrder": ch.get("sortOrder", m_idx),
                 "lessons": lessons_out,
@@ -782,6 +787,7 @@ def execute_review_decision(
         "approve": "approved",
         "returned_with_admin_edits": "returned_with_admin_edits",
         "return_with_edits": "returned_with_admin_edits",
+        "returnedwithedits": "returned_with_admin_edits",
         "rejected": "rejected",
         "reject": "rejected",
         "return": "rejected",

@@ -298,8 +298,8 @@ export const ManageGroupAssistantsModal: React.FC<ManageGroupAssistantsModalProp
                   loadingLecturers
                     ? 'جارٍ تحميل قائمة المحاضرين...'
                     : availableCandidates.length > 0
-                    ? '— اختر محاضراً مساعداً لإضافته —'
-                    : '— لا يوجد محاضرون إضافيون متاحون للاختيار —'
+                    ? 'اختر محاضراً مساعداً لإضافته'
+                    : 'لا يوجد محاضرون إضافيون متاحون للاختيار'
                 }
                 emptyMessage="لا يوجد محاضرون إضافيون متاحون"
                 options={[
@@ -308,8 +308,8 @@ export const ManageGroupAssistantsModal: React.FC<ManageGroupAssistantsModalProp
                     label: loadingLecturers
                       ? 'جارٍ تحميل قائمة المحاضرين...'
                       : availableCandidates.length > 0
-                      ? '— اختر محاضراً مساعداً لإضافته —'
-                      : '— لا يوجد محاضرون إضافيون متاحون للاختيار —',
+                      ? 'اختر محاضراً مساعداً لإضافته'
+                      : 'لا يوجد محاضرون إضافيون متاحون للاختيار',
                   },
                   ...availableCandidates.map((lec) => ({
                     value: lec.id,

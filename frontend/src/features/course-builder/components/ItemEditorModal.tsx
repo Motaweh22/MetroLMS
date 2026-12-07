@@ -592,6 +592,7 @@ export const ItemEditorModal: React.FC<ItemEditorModalProps> = ({
       embedPolicy,
       completionPolicy,
       externalResources: lessonResources,
+      quiz: item?.quiz,
     };
 
     onSave(updatedItem);

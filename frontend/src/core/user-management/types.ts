@@ -8,6 +8,20 @@ export type UserStatus = 'active' | 'suspended';
 
 export type UserGender = 'male' | 'female';
 
+export type PostgraduateDegreeType = 'masters' | 'phd';
+
+export interface PostgraduateDegreeItem {
+  degreeType: PostgraduateDegreeType;
+  title: string;
+  institution?: string;
+  year?: string;
+}
+
+export const POSTGRADUATE_DEGREE_LABELS_AR: Record<PostgraduateDegreeType, string> = {
+  masters: 'ماجستير',
+  phd: 'دكتوراه',
+};
+
 export const USER_GENDER_LABELS_AR: Record<UserGender, string> = {
   male: 'ذكر',
   female: 'أنثى',
@@ -67,6 +81,68 @@ export function detectDateOfBirthFromNationalId(nationalId: string): string | nu
   const mm = String(month).padStart(2, '0');
   const dd = String(day).padStart(2, '0');
   return `${year}-${mm}-${dd}`;
+}
+
+export function calculateExpectedRetirementDate(
+  nationalId: string | undefined | null,
+  dateOfBirth: string | undefined | null,
+  retirementAge = 60
+): string {
+  const dobIso = detectDateOfBirthFromNationalId(nationalId || '') || (dateOfBirth || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dobIso)) return '';
+  const [yStr, mStr, dStr] = dobIso.split('-');
+  const targetYear = parseInt(yStr, 10) + retirementAge;
+  const month = parseInt(mStr, 10);
+  let day = parseInt(dStr, 10);
+  if (month === 2 && day === 29) {
+    const isLeap = (targetYear % 4 === 0 && targetYear % 100 !== 0) || targetYear % 400 === 0;
+    if (!isLeap) day = 28;
+  }
+  return `${targetYear}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+export interface RemainingRetirementInfo {
+  years: number;
+  months: number;
+  isReached: boolean;
+  label: string;
+}
+
+export function formatRemainingRetirementAr(
+  retirementDateIso: string | undefined | null
+): RemainingRetirementInfo | null {
+  const clean = (retirementDateIso || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return null;
+  const [ry, rm, rd] = clean.split('-').map((n) => parseInt(n, 10));
+  const now = new Date();
+  const ty = now.getFullYear();
+  const tm = now.getMonth() + 1;
+  const td = now.getDate();
+
+  let totalMonths = (ry - ty) * 12 + (rm - tm);
+  if (rd < td) totalMonths -= 1;
+
+  if (totalMonths <= 0) {
+    return { years: 0, months: 0, isReached: true, label: 'بلغ سن التقاعد' };
+  }
+
+  const years = Math.floor(totalMonths / 12);
+  const months = totalMonths % 12;
+
+  const fmtYears = (y: number) =>
+    y === 1 ? 'سنة واحدة' : y === 2 ? 'سنتان' : y >= 3 && y <= 10 ? `${y} سنوات` : `${y} سنة`;
+  const fmtMonths = (m: number) =>
+    m === 1 ? 'شهر واحد' : m === 2 ? 'شهران' : m >= 3 && m <= 10 ? `${m} أشهر` : `${m} شهراً`;
+
+  let label = '';
+  if (years > 0 && months > 0) {
+    label = `متبقي ${fmtYears(years)} و ${fmtMonths(months)}`;
+  } else if (years > 0) {
+    label = `متبقي ${fmtYears(years)}`;
+  } else {
+    label = `متبقي ${fmtMonths(months)}`;
+  }
+  return { years, months, isReached: false, label };
 }
 
 export function getUserInitials(name?: string | null): string {
@@ -154,8 +230,10 @@ export interface ManagedUserDTO {
   dateOfBirth?: string | null;
   appointmentDate?: string | null;
   serviceEndDate?: string | null;
+  expectedRetirementDate?: string | null;
   address?: string;
   educationalQualification?: string;
+  postgraduateDegrees?: PostgraduateDegreeItem[];
   maritalStatusId?: number | string;
   maritalStatus?: string;
   militaryServiceStatusId?: number | string;
@@ -205,6 +283,7 @@ export interface CreateUserRequestDTO {
   serviceEndDate?: string | null;
   address?: string;
   educationalQualification?: string;
+  postgraduateDegrees?: PostgraduateDegreeItem[];
   maritalStatusId?: number | string;
   militaryServiceStatusId?: number | string;
   metroLineId?: number | string | null;

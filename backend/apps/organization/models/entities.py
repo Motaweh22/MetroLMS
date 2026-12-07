@@ -7,6 +7,21 @@ from django.db.models import Q
 from shared.validators import validate_non_empty_text
 
 
+class OrganizationPolicySettings(models.Model):
+    """Singleton HR policy settings (e.g. official retirement age in years)."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1)
+    retirement_age = models.PositiveSmallIntegerField(default=60, db_default=60)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.CharField(max_length=64, null=True, blank=True)
+
+    class Meta:
+        db_table = "organization_policysettings"
+
+    def __str__(self) -> str:
+        return f"OrganizationPolicySettings(retirement_age={self.retirement_age})"
+
+
 class Sector(models.Model):
     """Admin-managed Organizational Sector or platform grouping ('يتبع العضو المنتدب')."""
 

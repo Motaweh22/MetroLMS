@@ -148,7 +148,77 @@ export const GroupEditorPage: React.FC = () => {
     }
   }, [tabParam]);
 
-  const handleTabSwitch = (tab: GroupTab) => {
+  const [isWizardFlow] = useState<boolean>(() => isCreateMode);
+  const [maxUnlockedStep, setMaxUnlockedStep] = useState<number>(() => (isCreateMode ? 0 : 5));
+
+  const validateGeneralStep = (): boolean => {
+    const errs: Record<string, string> = {};
+    if (!name.trim()) {
+      errs.name = 'اسم المجموعة التدريبية مطلوب';
+    } else if (name.trim().length < 3) {
+      errs.name = 'اسم المجموعة يجب أن يتكون من 3 أحرف على الأقل';
+    }
+    if (!description.trim()) {
+      errs.description = 'وصف المجموعة التدريبية مطلوب';
+    } else if (description.trim().length < 5) {
+      errs.description = 'الوصف يجب ألا يقل عن 5 أحرف';
+    }
+    if (Object.keys(errs).length > 0) {
+      setErrors((prev) => ({ ...prev, ...errs }));
+      toast.warning('يرجى إكمال البيانات الأساسية أولاً (اسم المجموعة والوصف).');
+      return false;
+    }
+    setErrors((prev) => ({ ...prev, name: '', description: '' }));
+    return true;
+  };
+
+  const validateScheduleStep = (): boolean => {
+    const errs: Record<string, string> = {};
+    if (!startDateTime) {
+      errs.startDateTime = 'تاريخ بداية المجموعة مطلوب';
+    }
+    if (!hasNoDeadline && !deadlineDateTime) {
+      errs.deadlineDateTime = 'الموعد النهائي للمجموعة مطلوب (أو فعّل خيار مجموعة مفتوحة بدون موعد انتهاء)';
+    }
+    if (!hasNoDeadline && startDateTime && deadlineDateTime) {
+      const startMs = new Date(startDateTime).getTime();
+      const deadlineMs = new Date(deadlineDateTime).getTime();
+      if (deadlineMs <= startMs) {
+        errs.deadlineDateTime = 'الموعد النهائي يجب أن يكون لاحقاً لتاريخ البداية';
+      }
+    }
+    if (autoRenewalEnabled) {
+      const intervalVal = validateRenewalIntervalDays(renewalIntervalDays);
+      if (!intervalVal.isValid) {
+        errs.renewalIntervalDays = intervalVal.error || 'يرجى إدخال عدد أيام صالح لفترة التجديد';
+      }
+    }
+    if (Object.keys(errs).length > 0) {
+      setErrors((prev) => ({ ...prev, ...errs }));
+      toast.warning('يرجى إكمال مواقيت المجموعة بشكل صحيح أولاً.');
+      return false;
+    }
+    setErrors((prev) => ({
+      ...prev,
+      startDateTime: '',
+      deadlineDateTime: '',
+      renewalIntervalDays: '',
+    }));
+    return true;
+  };
+
+  const handleTabSwitch = (tab: GroupTab, options?: { bypassLock?: boolean }) => {
+    const targetIdx = groupTabs.findIndex((t) => t.id === tab);
+    if (isWizardFlow && !options?.bypassLock && targetIdx > maxUnlockedStep) {
+      if (maxUnlockedStep === 0) {
+        validateGeneralStep();
+      } else if (maxUnlockedStep === 1) {
+        toast.warning('يرجى إكمال مواقيت المجموعة والضغط على «التالي» لحفظها أولاً.');
+      } else {
+        toast.warning('يرجى إكمال الخطوة الحالية والضغط على «التالي» للانتقال للخطوة التالية.');
+      }
+      return;
+    }
     setActiveTabState(tab);
     const newParams = new URLSearchParams(searchParams);
     if (tab === 'general') {
@@ -474,9 +544,11 @@ export const GroupEditorPage: React.FC = () => {
     return { isValid: Object.keys(errs).length === 0, errs };
   };
 
-  // Form Submission
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  // Form Submission / Save helper
+  const saveGroupSettings = async (options?: {
+    navigateToTab?: GroupTab;
+    finalizeAndRedirect?: boolean;
+  }): Promise<boolean> => {
     const { isValid, errs } = validateForm();
     if (!isValid) {
       // Direct user to the tab containing the primary error if not currently active
@@ -487,7 +559,7 @@ export const GroupEditorPage: React.FC = () => {
       } else if (errs.maxTrainees) {
         if (activeTab !== 'members') handleTabSwitch('members');
       }
-      return;
+      return false;
     }
 
     setIsSubmitting(true);
@@ -550,17 +622,24 @@ export const GroupEditorPage: React.FC = () => {
               'تم إرسال طلب إنشاء المجموعة للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
           );
           navigate('/approvals');
-          return;
+          return true;
         }
-        toast.success(`تم إنشاء المجموعة التدريبية بنجاح: ${created.name}`);
         flushSync(() => {
           setIsDirty(false);
           setLoadedGroup(created as AdminEnrichedTrainingGroup);
         });
+        if (options?.finalizeAndRedirect) {
+          toast.success(`تم حفظ واعتماد المجموعة التدريبية بنجاح: ${created.name}`);
+          navigate(`/admin/groups/${encodeURIComponent(created.id)}/monitoring`);
+          return true;
+        }
+        const nextTab = options?.navigateToTab || 'members';
+        toast.success(`تم حفظ البيانات الأساسية للمجموعة «${created.name}» — يمكنك الآن استكمال الأعضاء والمقررات.`);
         navigate(
-          `/admin/groups/${encodeURIComponent(created.id)}/edit${activeTab !== 'general' ? `?tab=${activeTab}` : ''}`,
+          `/admin/groups/${encodeURIComponent(created.id)}/edit?tab=${nextTab}`,
           { replace: true }
         );
+        return true;
       } else if (loadedGroup || groupId) {
         const targetId = loadedGroup?.id || groupId!;
         if (hasNoDeadline && loadedGroup?.deadlineDateTime) {
@@ -573,7 +652,7 @@ export const GroupEditorPage: React.FC = () => {
             updated.message ||
               'تم إرسال طلب تعديل إعدادات المجموعة للاعتماد بنجاح؛ بانتظار موافقة مدير النظام.'
           );
-          return;
+          return true;
         }
         setLoadedGroup((prev) => ({
           ...updated,
@@ -581,14 +660,48 @@ export const GroupEditorPage: React.FC = () => {
           currentCycle: prev?.currentCycle || null,
           summary: prev?.summary || null,
         }));
-        toast.success('تم حفظ إعدادات المجموعة التدريبية بنجاح');
         setIsDirty(false);
+        if (options?.finalizeAndRedirect) {
+          toast.success('تم حفظ واعتماد المجموعة التدريبية بنجاح');
+          navigate(`/admin/groups/${encodeURIComponent(targetId)}/monitoring`);
+          return true;
+        }
+        toast.success('تم حفظ إعدادات المجموعة التدريبية بنجاح');
+        if (options?.navigateToTab) {
+          handleTabSwitch(options.navigateToTab);
+        }
+        return true;
       }
+      return false;
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'حدث خطأ أثناء حفظ المجموعة';
       setSubmitError(message);
+      return false;
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveGroupSettings();
+  };
+
+  const handleFinalizeGroup = async () => {
+    const targetId = loadedGroup?.id || (!isCreateMode ? groupId : undefined);
+    if (isCreateMode && !loadedGroup) {
+      await saveGroupSettings({ finalizeAndRedirect: true });
+      return;
+    }
+    if (isDirty) {
+      await saveGroupSettings({ finalizeAndRedirect: true });
+      return;
+    }
+    toast.success('تم حفظ واعتماد المجموعة التدريبية بنجاح');
+    if (targetId) {
+      navigate(`/admin/groups/${encodeURIComponent(targetId)}/monitoring`);
+    } else {
+      navigate('/admin/groups');
     }
   };
 
@@ -718,18 +831,20 @@ export const GroupEditorPage: React.FC = () => {
           >
             إلغاء والعودة
           </Button>
-          <Button
-            type="button"
-            variant="primary"
-            size="sm"
-            isLoading={isSubmitting}
-            disabled={isSubmitting}
-            onClick={handleSubmit}
-            data-testid="header-save-group-btn"
-            className="font-bold text-xs"
-          >
-            {isCreateMode ? 'إنشاء وتفعيل المجموعة' : 'حفظ التعديلات'}
-          </Button>
+          {!isWizardFlow && (
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              isLoading={isSubmitting}
+              disabled={isSubmitting}
+              onClick={handleSubmit}
+              data-testid="header-save-group-btn"
+              className="font-bold text-xs"
+            >
+              حفظ التعديلات
+            </Button>
+          )}
         </div>
       </div>
 
@@ -1278,31 +1393,33 @@ export const GroupEditorPage: React.FC = () => {
               </div>
             </Card>
 
-            {/* Footer Actions */}
-            <div className="flex items-center justify-end gap-3 pt-6 border-t border-border">
-              <Button
-                type="button"
-                variant="outline"
-                size="md"
-                onClick={() => safeNavigate('/admin/groups')}
-                disabled={isSubmitting}
-                className="font-bold text-xs"
-              >
-                إلغاء والعودة
-              </Button>
+            {/* Footer Actions (Edit Mode only — Wizard Mode uses the unified bottom Next/Save bar) */}
+            {!isWizardFlow && (
+              <div className="flex items-center justify-end gap-3 pt-6 border-t border-border">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="md"
+                  onClick={() => safeNavigate('/admin/groups')}
+                  disabled={isSubmitting}
+                  className="font-bold text-xs"
+                >
+                  إلغاء والعودة
+                </Button>
 
-              <Button
-                type="submit"
-                variant="primary"
-                size="md"
-                isLoading={isSubmitting}
-                disabled={isSubmitting}
-                data-testid="save-group-btn"
-                className="font-bold text-xs"
-              >
-                {isCreateMode ? 'إنشاء وتفعيل المجموعة' : 'حفظ التعديلات'}
-              </Button>
-            </div>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="md"
+                  isLoading={isSubmitting}
+                  disabled={isSubmitting}
+                  data-testid="save-group-btn"
+                  className="font-bold text-xs"
+                >
+                  حفظ التعديلات
+                </Button>
+              </div>
+            )}
           </form>
         </div>
       ) : (
@@ -1445,10 +1562,10 @@ export const GroupEditorPage: React.FC = () => {
                     buttonClassName="rounded-xl py-2.5 px-4"
                     value={primaryInstructorId}
                     onChange={(val) => handlePrimaryInstructorChange(val)}
-                    placeholder="— بدون محاضر أساسي محدد حالياً —"
+                    placeholder="بدون محاضر أساسي محدد حالياً"
                     emptyMessage="لا يوجد محاضرون مسجلون"
                     options={[
-                      { value: '', label: '— بدون محاضر أساسي محدد حالياً —' },
+                      { value: '', label: 'بدون محاضر أساسي محدد حالياً' },
                       ...candidateLecturers.map((lec) => ({
                         value: lec.id,
                         label: `${lec.name}${lec.jobTitle ? ` — ${lec.jobTitle}` : ''}${lec.department ? ` (${lec.department})` : ''}`,
@@ -1541,8 +1658,8 @@ export const GroupEditorPage: React.FC = () => {
                         onChange={(val) => setSelectedAssistantToAdd(val)}
                         placeholder={
                           availableAssistantLecturers.length > 0
-                            ? '— اختر محاضراً مساعداً لإضافته —'
-                            : '— لا يوجد محاضرون إضافيون متاحون للاختيار —'
+                            ? 'اختر محاضراً مساعداً لإضافته'
+                            : 'لا يوجد محاضرون إضافيون متاحون للاختيار'
                         }
                         emptyMessage="لا يوجد محاضرون إضافيون متاحون"
                         options={[
@@ -1550,8 +1667,8 @@ export const GroupEditorPage: React.FC = () => {
                             value: '',
                             label:
                               availableAssistantLecturers.length > 0
-                                ? '— اختر محاضراً مساعداً لإضافته —'
-                                : '— لا يوجد محاضرون إضافيون متاحون للاختيار —',
+                                ? 'اختر محاضراً مساعداً لإضافته'
+                                : 'لا يوجد محاضرون إضافيون متاحون للاختيار',
                           },
                           ...availableAssistantLecturers.map((lec) => ({
                             value: lec.id,
@@ -1630,31 +1747,33 @@ export const GroupEditorPage: React.FC = () => {
               </div>
             </Card>
 
-            {/* Footer Actions */}
-            <div className="flex items-center justify-end gap-3 pt-6 border-t border-border">
-              <Button
-                type="button"
-                variant="outline"
-                size="md"
-                onClick={() => safeNavigate('/admin/groups')}
-                disabled={isSubmitting}
-                className="font-bold text-xs"
-              >
-                إلغاء والعودة
-              </Button>
+            {/* Footer Actions (Edit Mode only — Wizard Mode uses the unified bottom Next/Save bar) */}
+            {!isWizardFlow && (
+              <div className="flex items-center justify-end gap-3 pt-6 border-t border-border">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="md"
+                  onClick={() => safeNavigate('/admin/groups')}
+                  disabled={isSubmitting}
+                  className="font-bold text-xs"
+                >
+                  إلغاء والعودة
+                </Button>
 
-              <Button
-                type="submit"
-                variant="primary"
-                size="md"
-                isLoading={isSubmitting}
-                disabled={isSubmitting}
-                data-testid="save-group-btn"
-                className="font-bold text-xs"
-              >
-                {isCreateMode ? 'إنشاء وتفعيل المجموعة' : 'حفظ التعديلات'}
-              </Button>
-            </div>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="md"
+                  isLoading={isSubmitting}
+                  disabled={isSubmitting}
+                  data-testid="save-group-btn"
+                  className="font-bold text-xs"
+                >
+                  حفظ التعديلات
+                </Button>
+              </div>
+            )}
           </form>
         </div>
       )}
@@ -1689,21 +1808,62 @@ export const GroupEditorPage: React.FC = () => {
         </span>
 
         <div>
-          {nextGroupTab && (
+          {nextGroupTab ? (
             <Button
               type="button"
               variant="primary"
               size="sm"
+              isLoading={isSubmitting}
+              disabled={isSubmitting}
               rightIcon="chevronLeft"
-              onClick={() => {
-                handleTabSwitch(nextGroupTab.id);
+              onClick={async () => {
+                if (activeTab === 'general') {
+                  if (!validateGeneralStep()) return;
+                  if (maxUnlockedStep < 1) setMaxUnlockedStep(1);
+                  handleTabSwitch('schedule', { bypassLock: true });
+                  if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }
+                  return;
+                }
+                if (activeTab === 'schedule') {
+                  if (!validateScheduleStep()) return;
+                  const saved = await saveGroupSettings({ navigateToTab: 'members' });
+                  if (saved) {
+                    if (maxUnlockedStep < 2) setMaxUnlockedStep(2);
+                    handleTabSwitch('members', { bypassLock: true });
+                    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }
+                  }
+                  return;
+                }
+                const nextIdx = activeGroupTabIndex + 1;
+                if (maxUnlockedStep < nextIdx) setMaxUnlockedStep(nextIdx);
+                handleTabSwitch(nextGroupTab.id, { bypassLock: true });
                 if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }
               }}
               data-testid="group-next-tab-btn"
             >
-              التالي: {nextGroupTab.label}
+              {activeTab === 'schedule' && isWizardFlow
+                ? `حفظ والتالي: ${nextGroupTab.label}`
+                : `التالي: ${nextGroupTab.label}`}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              isLoading={isSubmitting}
+              disabled={isSubmitting}
+              leftIcon="checkCircle"
+              onClick={handleFinalizeGroup}
+              data-testid="finalize-group-btn"
+              className="font-bold"
+            >
+              حفظ واعتماد المجموعة
             </Button>
           )}
         </div>

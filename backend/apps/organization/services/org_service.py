@@ -755,3 +755,117 @@ def upsert_department_track(
     )
     return track
 
+
+DEFAULT_RETIREMENT_AGE = 60
+MIN_RETIREMENT_AGE = 50
+MAX_RETIREMENT_AGE = 75
+
+
+def extract_dob_from_national_id(national_id: str | None):
+    """Extract birth date from a 14-digit Egyptian National ID, or None if invalid."""
+    from datetime import date
+
+    if not national_id:
+        return None
+    digits = str(national_id).strip()
+    if len(digits) != 14 or not digits.isdigit():
+        return None
+    century_digit = digits[0]
+    if century_digit not in ("2", "3"):
+        return None
+    year = (1900 if century_digit == "2" else 2000) + int(digits[1:3])
+    month = int(digits[3:5])
+    day = int(digits[5:7])
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
+def get_configured_retirement_age() -> int:
+    """Read the configured official retirement age (defaults to 60)."""
+    from apps.organization.models import OrganizationPolicySettings
+
+    row = OrganizationPolicySettings.objects.filter(pk=1).only("retirement_age").first()
+    if row is None or not (MIN_RETIREMENT_AGE <= int(row.retirement_age) <= MAX_RETIREMENT_AGE):
+        return DEFAULT_RETIREMENT_AGE
+    return int(row.retirement_age)
+
+
+def compute_expected_retirement_date(
+    *,
+    national_id: str | None = None,
+    date_of_birth=None,
+    retirement_age: int | None = None,
+):
+    """Compute expected retirement date from Egyptian National ID (or DOB fallback) + retirement_age."""
+    from datetime import date
+
+    base_dob = extract_dob_from_national_id(national_id) or date_of_birth
+    if base_dob is None:
+        return None
+    age = retirement_age if retirement_age is not None else get_configured_retirement_age()
+    target_year = base_dob.year + int(age)
+    try:
+        return date(target_year, base_dob.month, base_dob.day)
+    except ValueError:
+        return date(target_year, base_dob.month, 28)
+
+
+@transaction.atomic
+def update_retirement_age_and_recalculate(*, retirement_age: int, actor: User) -> dict:
+    """Update official retirement age and atomically recalculate expected_retirement_date for all users."""
+    from apps.governance.services.governance_service import record_audit_log
+    from apps.organization.models import OrganizationPolicySettings
+
+    if not (MIN_RETIREMENT_AGE <= retirement_age <= MAX_RETIREMENT_AGE):
+        raise OrganizationValidationError(
+            f"سن التقاعد يجب أن يكون بين {MIN_RETIREMENT_AGE} و {MAX_RETIREMENT_AGE} سنة."
+        )
+
+    old_age = get_configured_retirement_age()
+    settings_row, _ = OrganizationPolicySettings.objects.update_or_create(
+        pk=1,
+        defaults={
+            "retirement_age": retirement_age,
+            "updated_by": str(actor.id),
+        },
+    )
+
+    all_users = list(
+        User.objects.all().only("id", "national_id", "date_of_birth", "expected_retirement_date")
+    )
+    to_update: list[User] = []
+    for u in all_users:
+        new_date = compute_expected_retirement_date(
+            national_id=u.national_id,
+            date_of_birth=u.date_of_birth,
+            retirement_age=retirement_age,
+        )
+        if u.expected_retirement_date != new_date:
+            u.expected_retirement_date = new_date
+            to_update.append(u)
+    if to_update:
+        User.objects.bulk_update(to_update, ["expected_retirement_date"])
+
+    record_audit_log(
+        action="organization.retirement_age_updated",
+        actor=actor,
+        target_entity_type="OrganizationPolicySettings",
+        target_entity_id="1",
+        details_snapshot={
+            "previousRetirementAge": old_age,
+            "retirementAge": retirement_age,
+            "updatedUsersCount": len(to_update),
+            "totalUsersCount": len(all_users),
+        },
+    )
+
+    return {
+        "retirementAge": int(settings_row.retirement_age),
+        "previousRetirementAge": old_age,
+        "updatedUsersCount": len(to_update),
+        "totalUsersCount": len(all_users),
+        "updatedAt": settings_row.updated_at.isoformat() if settings_row.updated_at else None,
+    }
+

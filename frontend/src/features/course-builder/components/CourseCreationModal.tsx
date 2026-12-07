@@ -17,8 +17,6 @@ export const CourseCreationModal: React.FC<CourseCreationModalProps> = ({
   isSubmitting = false,
 }) => {
   const [title, setTitle] = useState('');
-  const [level, setLevel] = useState<CourseLevel>('مبتدئ');
-  const [description, setDescription] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   if (!isOpen) return null;
@@ -32,7 +30,7 @@ export const CourseCreationModal: React.FC<CourseCreationModalProps> = ({
     }
     setError(null);
     try {
-      await onSubmit({ title: cleanTitle, level, description: description.trim() });
+      await onSubmit({ title: cleanTitle, level: 'مبتدئ', description: '' });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'فشل في إنشاء الدورة التدريبية';
       setError(message);
@@ -59,7 +57,7 @@ export const CourseCreationModal: React.FC<CourseCreationModalProps> = ({
                 إنشاء مقرر تدريبي جديد
               </h2>
               <p className="text-xs text-text-muted mt-0.5">
-                أدخل البيانات الأولية لبدء بناء وحدات ومحتوى البرنامج التدريبي
+                أدخل عنوان المقرر لبدء التعديل واستكمال باقي البيانات من منشئ المحتوى
               </p>
             </div>
           </div>
@@ -101,46 +99,6 @@ export const CourseCreationModal: React.FC<CourseCreationModalProps> = ({
               data-testid="creation-title-input"
             />
             <span className="text-[11px] text-text-muted">5 أحرف على الأقل</span>
-          </div>
-
-          {/* Level */}
-          <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-text-heading">
-              المستوى التدريبي المستهدف <span className="text-danger">*</span>
-            </label>
-            <div className="grid grid-cols-3 gap-2">
-              {(['مبتدئ', 'متوسط', 'متقدم'] as CourseLevel[]).map((lvl) => (
-                <button
-                  key={lvl}
-                  type="button"
-                  onClick={() => setLevel(lvl)}
-                  className={`py-2 px-3 text-xs font-bold rounded-xl border transition-all text-center ${
-                    level === lvl
-                      ? 'border-primary bg-primary/10 text-primary'
-                      : 'border-border bg-surface text-text-muted hover:bg-neutral-light'
-                  }`}
-                  data-testid={`creation-level-${lvl}`}
-                >
-                  {lvl}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Description */}
-          <div className="space-y-1.5">
-            <label htmlFor="course-modal-desc" className="block text-xs font-bold text-text-heading">
-              نبذة موجزة عن المقرر
-            </label>
-            <textarea
-              id="course-modal-desc"
-              rows={3}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="أدخل ملخصاً يوضح الأهداف التعليمية والمحاور الأساسية..."
-              className="w-full px-3.5 py-2 text-sm bg-surface border border-border rounded-xl text-text placeholder:text-text-muted/60 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all resize-none"
-              data-testid="creation-desc-input"
-            />
           </div>
 
           {/* Footer Actions */}
