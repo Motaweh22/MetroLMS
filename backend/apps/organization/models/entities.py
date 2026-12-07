@@ -28,7 +28,7 @@ class OrganizationalDepartment(models.Model):
     """Admin-managed Organizational Department catalog."""
 
     id = models.BigAutoField(primary_key=True)
-    name_ar = models.CharField(max_length=150, unique=True)
+    name_ar = models.CharField(max_length=150)
     name_en = models.CharField(max_length=150, null=True, blank=True)
     sector = models.ForeignKey(
         Sector,
@@ -42,6 +42,9 @@ class OrganizationalDepartment(models.Model):
 
     class Meta:
         db_table = "organization_organizationaldepartment"
+        constraints = [
+            models.UniqueConstraint(fields=["sector", "name_ar"], name="uq_orgdept_sector_name_ar"),
+        ]
 
     def __str__(self) -> str:
         return self.name_ar

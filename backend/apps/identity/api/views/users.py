@@ -79,6 +79,7 @@ def _assign_user_department_and_job(
     job_name: str = "",
     dept_id: int | None = None,
     job_id: int | None = None,
+    sector_id: int | None = None,
     replace_existing: bool = False,
 ) -> None:
     """Link User to department and job title while respecting SQL Server composite FKs."""
@@ -86,7 +87,15 @@ def _assign_user_department_and_job(
     if dept_id is not None:
         dept_obj = OrganizationalDepartment.objects.filter(pk=dept_id).first()
     elif dept_name:
-        dept_obj, _ = OrganizationalDepartment.objects.get_or_create(name_ar=dept_name)
+        dept_qs = OrganizationalDepartment.objects.filter(name_ar=dept_name)
+        if sector_id is not None:
+            dept_qs = dept_qs.filter(sector_id=sector_id)
+        dept_obj = dept_qs.order_by("id").first()
+        if dept_obj is None:
+            dept_obj, _ = OrganizationalDepartment.objects.get_or_create(
+                sector_id=sector_id,
+                name_ar=dept_name,
+            )
 
     if dept_obj is None:
         if replace_existing:
@@ -834,6 +843,7 @@ class AdminUserDeleteView(APIView):
                     .order_by("id")
                     .first()
                 )
+                dept_id_val = existing_dept.department_id if existing_dept else None
                 dept_name = existing_dept.department.name_ar if existing_dept and existing_dept.department else ""
             if "jobTitle" in data:
                 job_name = str(data.get("jobTitle") or "").strip()
