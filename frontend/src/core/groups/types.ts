@@ -165,6 +165,7 @@ export interface GroupMember {
   email: string;
   department?: string;
   jobTitle?: string;
+  isTemporary?: boolean;
   joinedAt: string;
   joinSource: 'admin_assigned' | 'supervisor_assigned' | 'qr_code';
 }
@@ -309,6 +310,7 @@ export interface TraineeGroupMetrics {
   phone?: string;
   department?: string;
   jobTitle?: string;
+  isTemporary?: boolean;
   joinedAt?: string;
   programPercent: number;
   completedLessonsTotal: number;

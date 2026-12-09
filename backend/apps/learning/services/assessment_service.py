@@ -383,6 +383,7 @@ def get_lecturer_course_performance(*, course: Course) -> dict:
                 "name": enr.user.full_name,
                 "fullName": enr.user.full_name,
                 "registrationType": getattr(enr.user, "registration_type", "internal_employee") or "internal_employee",
+                "isTemporary": bool(getattr(enr.user, "is_temporary", False)) and not is_ext_learner,
                 "sector": "متدرب خارجي" if is_ext_learner else sector_by_user.get(enr.user_id, ""),
                 "jobTitle": "متدرب خارجي" if is_ext_learner else job_by_user.get(enr.user_id, "متدرب"),
                 "department": "" if is_ext_learner else dept_by_user.get(enr.user_id, ""),

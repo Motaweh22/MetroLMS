@@ -633,6 +633,7 @@ class TrainingGroupSerializer(serializers.ModelSerializer):
                     "email": m.user.email or m.user.phone_e164,
                     "phone": m.user.phone_e164 or "",
                     "registrationType": getattr(m.user, "registration_type", "internal_employee") or "internal_employee",
+                    "isTemporary": bool(getattr(m.user, "is_temporary", False)) and not is_ext_member,
                     "sector": "متدرب خارجي" if is_ext_member else m_sector_map.get(m.user_id, ""),
                     "department": "" if is_ext_member else m_dept_map.get(m.user_id, ""),
                     "jobTitle": "متدرب خارجي" if is_ext_member else (m_job_map.get(m.user_id, "") or "متدرب"),

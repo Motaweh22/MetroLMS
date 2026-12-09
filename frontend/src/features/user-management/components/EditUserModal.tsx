@@ -92,6 +92,7 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
   const [leadershipTitle, setLeadershipTitle] = useState('');
   const [appointmentDate, setAppointmentDate] = useState('');
   const [serviceEndDate, setServiceEndDate] = useState('');
+  const [isTemporary, setIsTemporary] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -143,6 +144,7 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
     setLeadershipTitle(initialExternal ? '' : user.leadershipTitle || '');
     setAppointmentDate(user.appointmentDate || '');
     setServiceEndDate(user.serviceEndDate || '');
+    setIsTemporary(initialExternal ? false : Boolean(user.isTemporary));
     setNewPassword('');
     setConfirmPassword('');
     setShowPassword(false);
@@ -375,6 +377,7 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
         maritalStatusId: maritalStatusId || undefined,
         militaryServiceStatusId: militaryServiceStatusId || undefined,
         registrationType: isExternalTraining ? 'external_training' : 'internal_employee',
+        isTemporary: isExternalTraining ? false : isTemporary,
         sectorId: !isExternalTraining && sectorKey ? Number(sectorKey) : null,
         departmentId: matchedDeptObj ? Number(matchedDeptObj.id) : null,
         jobTitleId: matchedJobObj ? Number(matchedJobObj.id) : null,
@@ -808,6 +811,23 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
                 className={INPUT_CLASS}
               />
             </div>
+
+            {!isExternalTraining && (
+              <div className="md:col-span-2 flex items-center gap-2.5 pt-1">
+                <input
+                  id="edit-user-is-temporary"
+                  data-testid="edit-user-is-temporary-checkbox"
+                  type="checkbox"
+                  disabled={isSubmitting}
+                  checked={isTemporary}
+                  onChange={(e) => setIsTemporary(e.target.checked)}
+                  className="w-4 h-4 rounded border-border text-primary focus:ring-primary cursor-pointer"
+                />
+                <label htmlFor="edit-user-is-temporary" className="text-xs font-semibold text-text cursor-pointer select-none">
+                  موظف بعقد مؤقت <span className="text-text-muted font-normal">(يُميَّز بشارة «مؤقت» في المنصة)</span>
+                </label>
+              </div>
+            )}
 
             <div className="flex flex-col gap-1.5">
               <label htmlFor="edit-user-expected-retirement" className="text-xs font-semibold text-text">

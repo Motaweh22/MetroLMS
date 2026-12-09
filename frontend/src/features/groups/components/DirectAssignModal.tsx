@@ -6,6 +6,7 @@ import { isApprovalRequiredResponse } from '@/core/api/apiClient';
 import { Modal } from '@/shared/ui/Modal';
 import { Button } from '@/shared/ui/Button';
 import { Badge } from '@/shared/ui/Badge';
+import { TemporaryBadge } from '@/shared/ui/TemporaryBadge';
 import { Icon } from '@/shared/ui/Icon';
 import { Alert } from '@/shared/ui/Alert';
 import { useToast } from '@/shared/ui/Toast';
@@ -287,6 +288,7 @@ export const DirectAssignModal: React.FC<DirectAssignModalProps> = ({
                       <div>
                         <div className="text-xs font-bold text-text flex items-center gap-2">
                           <span>{trainee.name}</span>
+                          <TemporaryBadge isTemporary={trainee.isTemporary} />
                           <span className="text-[11px] font-mono text-primary font-normal">
                             {trainee.id}
                           </span>

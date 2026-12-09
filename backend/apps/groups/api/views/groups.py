@@ -1058,6 +1058,10 @@ class AdminCandidateTraineesView(APIView):
                 "role": "user",
                 "phone": u.phone_e164,
                 "registrationType": getattr(u, "registration_type", "internal_employee") or "internal_employee",
+                "isTemporary": (
+                    bool(getattr(u, "is_temporary", False))
+                    and getattr(u, "registration_type", "internal_employee") != "external_training"
+                ),
                 "sector": (
                     "متدرب خارجي"
                     if getattr(u, "registration_type", "internal_employee") == "external_training"

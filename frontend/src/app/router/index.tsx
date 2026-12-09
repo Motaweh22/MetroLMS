@@ -87,6 +87,9 @@ const JoinGroupPage = React.lazy(() =>
 const UserManagementPage = React.lazy(() =>
   import('@/pages/UserManagementPage').then((m) => ({ default: m.UserManagementPage }))
 );
+const WorkforceDirectoryPage = React.lazy(() =>
+  import('@/pages/WorkforceDirectoryPage').then((m) => ({ default: m.WorkforceDirectoryPage }))
+);
 const AddUserPage = React.lazy(() =>
   import('@/pages/AddUserPage').then((m) => ({ default: m.AddUserPage }))
 );
@@ -314,6 +317,14 @@ export const appRouteElements = (
         element={
           <ProtectedRoute allowedRoles={['developer', 'super_admin', 'admin', 'assistant_admin']}>
             <UserManagementPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="admin/workforce"
+        element={
+          <ProtectedRoute allowedRoles={['developer', 'super_admin', 'admin', 'assistant_admin']}>
+            <WorkforceDirectoryPage />
           </ProtectedRoute>
         }
       />

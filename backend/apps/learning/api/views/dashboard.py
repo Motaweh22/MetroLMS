@@ -318,6 +318,7 @@ class DashboardView(APIView):
                         "name": user.full_name,
                         "dateAr": now.strftime("%Y-%m-%d"),
                         "registrationType": getattr(user, "registration_type", "internal_employee") or "internal_employee",
+                        "isTemporary": bool(getattr(user, "is_temporary", False)) and not is_ext_user,
                         "sector": real_sector,
                         "jobTitle": real_job_title,
                         "department": real_department,

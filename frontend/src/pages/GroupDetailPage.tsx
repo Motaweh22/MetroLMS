@@ -7,6 +7,7 @@ import { useRolePreview } from '@/core/auth/useRolePreview';
 import { Card, CardContent } from '@/shared/ui/Card';
 import { Button } from '@/shared/ui/Button';
 import { Badge } from '@/shared/ui/Badge';
+import { TemporaryBadge } from '@/shared/ui/TemporaryBadge';
 import { Icon } from '@/shared/ui/Icon';
 import { ProgressBar } from '@/shared/ui/ProgressBar';
 import { Alert } from '@/shared/ui/Alert';
@@ -818,8 +819,9 @@ export const GroupDetailPage: React.FC = () => {
                         {idx + 1}
                       </span>
                       <div className="min-w-0">
-                        <div className="font-bold text-sm text-text-heading truncate">
-                          {member.userName}
+                        <div className="font-bold text-sm text-text-heading flex items-center gap-1.5 min-w-0">
+                          <span className="truncate">{member.userName}</span>
+                          <TemporaryBadge isTemporary={member.isTemporary} />
                         </div>
                         <div className="text-[11px] text-text-muted flex flex-wrap items-center gap-2 mt-0.5">
                           {canViewPeerContactAndProgress && (member.phone || member.email) && (

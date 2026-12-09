@@ -10,6 +10,7 @@ export interface TraineePerformanceDTO {
   name: string;
   jobTitle: string;
   department: string;
+  isTemporary?: boolean;
   phone?: string | null;
   progressPercent: number; // 0..100
   lastActivityAt?: string | null;

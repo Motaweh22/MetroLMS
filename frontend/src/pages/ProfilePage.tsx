@@ -4,6 +4,7 @@ import { UserCoursesAndGroupsPanel } from '@/features/user-management/components
 import { Card, CardContent } from '@/shared/ui/Card';
 import { Button } from '@/shared/ui/Button';
 import { Badge } from '@/shared/ui/Badge';
+import { TemporaryBadge } from '@/shared/ui/TemporaryBadge';
 import { Icon } from '@/shared/ui/Icon';
 import { Alert } from '@/shared/ui/Alert';
 import { ROLE_CANONICAL_LABELS_AR } from '@/core/permissions/types';
@@ -124,6 +125,7 @@ export const ProfilePage: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-2">
+                  <TemporaryBadge isTemporary={(profileData.user as { isTemporary?: boolean }).isTemporary} />
                   <Badge variant={getRoleBadgeVariant(profileData.user.role)} className="text-xs font-bold px-3 py-1">
                     {getRoleLabel(profileData.user.role)}
                   </Badge>

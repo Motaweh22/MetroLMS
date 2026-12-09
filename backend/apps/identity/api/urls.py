@@ -23,6 +23,10 @@ from apps.identity.api.views.users import (
     ProfileView,
     PublicUserOverviewView,
 )
+from apps.identity.api.views.workforce import (
+    AdminWorkforceDirectoryView,
+    AdminWorkforceExportView,
+)
 
 urlpatterns = [
     path("auth/csrf", CsrfBootstrapView.as_view(), name="auth-csrf"),
@@ -45,4 +49,6 @@ urlpatterns = [
     path("admin/users/<int:user_id>/role", AdminUserRoleView.as_view(), name="admin-user-role"),
     path("admin/users/<int:user_id>/status", AdminUserStatusView.as_view(), name="admin-user-status"),
     path("admin/users/<int:user_id>/transcript", AdminUserTranscriptView.as_view(), name="admin-user-transcript"),
+    path("admin/workforce-directory", AdminWorkforceDirectoryView.as_view(), name="admin-workforce-directory"),
+    path("admin/workforce-directory/export", AdminWorkforceExportView.as_view(), name="admin-workforce-export"),
 ]

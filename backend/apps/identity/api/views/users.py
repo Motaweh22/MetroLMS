@@ -253,6 +253,7 @@ def _serialize_managed_user(
         "role": "user" if user.role_id == "trainee" else user.role_id,
         "status": (user.status or "Active").lower(),
         "registrationType": reg_type,
+        "isTemporary": bool(getattr(user, "is_temporary", False)) and reg_type != "external_training",
         "sectorId": details.get("sectorId"),
         "sector": details.get("sector", ""),
         "sectorNameAr": details.get("sectorNameAr", ""),
@@ -310,6 +311,9 @@ class ProfileView(APIView):
         user_data["role"] = "user" if user.role_id == "trainee" else user.role_id
         user_data["initials"] = user.full_name[:2] if user.full_name else "م"
         user_data["registrationType"] = getattr(user, "registration_type", "internal_employee") or "internal_employee"
+        user_data["isTemporary"] = (
+            bool(getattr(user, "is_temporary", False)) and user_data["registrationType"] != "external_training"
+        )
         user_data["sectorId"] = org_details.get("sectorId")
         user_data["sector"] = org_details.get("sector", "")
         user_data["sectorNameAr"] = org_details.get("sectorNameAr", "")
@@ -380,6 +384,11 @@ class AdminUserListView(APIView):
         reg_type_filter = request.query_params.get("registrationType")
         if reg_type_filter in {"internal_employee", "external_training"}:
             qs = qs.filter(registration_type=reg_type_filter)
+        temp_filter = str(request.query_params.get("isTemporary", "")).strip().lower()
+        if temp_filter in {"true", "1", "yes"}:
+            qs = qs.filter(is_temporary=True, registration_type="internal_employee")
+        elif temp_filter in {"false", "0", "no"}:
+            qs = qs.filter(is_temporary=False)
         sector_id_filter = request.query_params.get("sectorId")
         if sector_id_filter and str(sector_id_filter).isdigit():
             qs = qs.filter(user_departments__department__sector_id=int(sector_id_filter)).distinct()
@@ -552,6 +561,12 @@ class AdminUserListView(APIView):
             military_obj = MilitaryServiceStatusCatalog.objects.order_by("id").first()
         raw_reg_type = str(request.data.get("registrationType") or request.data.get("registration_type") or "internal_employee").strip()
         registration_type = "external_training" if raw_reg_type == "external_training" else "internal_employee"
+        raw_is_temp = request.data.get("isTemporary") if "isTemporary" in request.data else request.data.get("is_temporary")
+        is_temporary = (
+            False
+            if registration_type == "external_training"
+            else str(raw_is_temp).strip().lower() in {"true", "1", "yes"} if isinstance(raw_is_temp, str) else bool(raw_is_temp)
+        )
 
         metro_line_obj = None
         if registration_type != "external_training":
@@ -625,6 +640,7 @@ class AdminUserListView(APIView):
                     expected_retirement_date=expected_retirement_date,
                     metro_line=metro_line_obj,
                     registration_type=registration_type,
+                    is_temporary=is_temporary,
                     role_id=role_id,
                     password=password,
                     email=email,
@@ -807,7 +823,15 @@ class AdminUserDeleteView(APIView):
         if is_external:
             target.metro_line = None
             target.leadership_title = None
+            target.is_temporary = False
         else:
+            if "isTemporary" in data or "is_temporary" in data:
+                raw_temp = data.get("isTemporary") if "isTemporary" in data else data.get("is_temporary")
+                target.is_temporary = (
+                    str(raw_temp).strip().lower() in {"true", "1", "yes"}
+                    if isinstance(raw_temp, str)
+                    else bool(raw_temp)
+                )
             if "metroLineId" in data or "metro_line_id" in data:
                 raw_line = data.get("metroLineId") or data.get("metro_line_id")
                 if raw_line is not None and raw_line != "":
@@ -1263,6 +1287,10 @@ class AdminUserTranscriptView(APIView):
             "role": "user" if target.role_id == "trainee" else target.role_id,
             "status": target.status.lower(),
             "registrationType": getattr(target, "registration_type", "internal_employee") or "internal_employee",
+            "isTemporary": (
+                bool(getattr(target, "is_temporary", False))
+                and (getattr(target, "registration_type", "internal_employee") or "internal_employee") != "external_training"
+            ),
             "sectorId": org_details_tr.get("sectorId"),
             "sector": org_details_tr.get("sector", ""),
             "sectorNameAr": org_details_tr.get("sectorNameAr", ""),

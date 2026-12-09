@@ -7,6 +7,7 @@ import { DirectAssignModal } from './DirectAssignModal';
 import { RemoveMemberModal } from './RemoveMemberModal';
 import { Button } from '@/shared/ui/Button';
 import { Badge } from '@/shared/ui/Badge';
+import { TemporaryBadge } from '@/shared/ui/TemporaryBadge';
 import { Icon } from '@/shared/ui/Icon';
 import { Alert } from '@/shared/ui/Alert';
 import { Modal } from '@/shared/ui/Modal';
@@ -479,6 +480,7 @@ export const GroupMembersTab: React.FC<GroupMembersTabProps> = ({
                             <div>
                               <div className="font-bold text-text flex items-center gap-1.5">
                                 <span>{member.name}</span>
+                                <TemporaryBadge isTemporary={member.isTemporary} />
                               </div>
                               <div className="text-[11px] text-text-muted font-mono mt-0.5">
                                 {member.email}

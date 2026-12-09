@@ -176,6 +176,16 @@ export const NAVIGATION_SECTIONS: NavSection[] = [
         allowedRoles: ['developer', 'super_admin', 'admin', 'assistant_admin'],
       },
       {
+        id: 'workforce-directory',
+        titleAr: 'متابعة القوى العاملة',
+        titleEn: 'Workforce Tracking',
+        path: '/admin/workforce',
+        icon: 'chart',
+        status: 'implemented',
+        descriptionAr: 'متابعة التعيينات والتقاعد المتوقع والتدريب وتصدير التقارير',
+        allowedRoles: ['developer', 'super_admin', 'admin', 'assistant_admin'],
+      },
+      {
         id: 'permissions-matrix',
         titleAr: 'الصلاحيات',
         titleEn: 'Permissions Matrix',

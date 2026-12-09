@@ -173,6 +173,7 @@ export function mergeManagedUserUpdate(
     sector: incoming.sector ?? existing.sector,
     sectorId: incoming.sectorId ?? existing.sectorId,
     registrationType: incoming.registrationType ?? existing.registrationType,
+    isTemporary: incoming.isTemporary ?? existing.isTemporary,
     role: incoming.role ?? existing.role,
     status: normalizedStatus,
     initials: incoming.initials ?? existing.initials,
@@ -207,6 +208,8 @@ export interface ManagedUserDTO {
   phone?: string;
   /** Registration type: internal employee vs external training */
   registrationType?: 'internal_employee' | 'external_training';
+  /** Whether the internal employee is on a temporary contract (مؤقت) */
+  isTemporary?: boolean;
   /** Sector info */
   sectorId?: number | null;
   sector?: string;
@@ -265,6 +268,7 @@ export interface CreateUserRequestDTO {
   email?: string;
   phone?: string;
   registrationType?: 'internal_employee' | 'external_training';
+  isTemporary?: boolean;
   sectorId?: number | string | null;
   departmentId?: number | string | null;
   jobTitleId?: number | string | null;
@@ -320,6 +324,8 @@ export interface UserFilterParams {
   sector?: string | 'all';
   /** Registration type filter */
   registrationType?: 'all' | 'internal_employee' | 'external_training';
+  /** Temporary contract filter */
+  isTemporary?: 'all' | 'temporary' | 'permanent';
 }
 
 /**

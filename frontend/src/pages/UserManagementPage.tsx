@@ -39,6 +39,7 @@ export const UserManagementPage: React.FC = () => {
   const [selectedRole, setSelectedRole] = useState<UserRole | 'all'>('all');
   const [selectedStatus, setSelectedStatus] = useState<UserStatus | 'all'>('all');
   const [selectedSector, setSelectedSector] = useState<string | 'all'>('all');
+  const [selectedTemporary, setSelectedTemporary] = useState<'all' | 'temporary' | 'permanent'>('all');
   const [selectedDepartment, setSelectedDepartment] = useState<string | 'all'>(
     () => searchParams.get('department') || 'all'
   );
@@ -121,6 +122,13 @@ export const UserManagementPage: React.FC = () => {
       result = result.filter((u) => u.department === selectedDepartment);
     }
 
+    // Temporary contract filter
+    if (selectedTemporary === 'temporary') {
+      result = result.filter((u) => Boolean(u.isTemporary) && u.registrationType !== 'external_training');
+    } else if (selectedTemporary === 'permanent') {
+      result = result.filter((u) => !u.isTemporary);
+    }
+
     // Free-text search
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();
@@ -147,14 +155,15 @@ export const UserManagementPage: React.FC = () => {
     }
 
     return result;
-  }, [users, selectedRole, selectedStatus, selectedSector, selectedDepartment, searchQuery]);
+  }, [users, selectedRole, selectedStatus, selectedSector, selectedDepartment, selectedTemporary, searchQuery]);
 
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
     selectedRole !== 'all' ||
     selectedStatus !== 'all' ||
     selectedSector !== 'all' ||
-    selectedDepartment !== 'all';
+    selectedDepartment !== 'all' ||
+    selectedTemporary !== 'all';
 
   const handleResetFilters = () => {
     setSearchQuery('');
@@ -162,6 +171,7 @@ export const UserManagementPage: React.FC = () => {
     setSelectedStatus('all');
     setSelectedSector('all');
     setSelectedDepartment('all');
+    setSelectedTemporary('all');
   };
 
   const handleRoleChange = async (user: ManagedUserDTO, newRole: UserRole) => {
@@ -305,6 +315,8 @@ export const UserManagementPage: React.FC = () => {
         selectedSector={selectedSector}
         onSectorChange={setSelectedSector}
         availableSectors={availableSectors}
+        selectedTemporary={selectedTemporary}
+        onTemporaryChange={setSelectedTemporary}
         onReset={handleResetFilters}
         hasActiveFilters={hasActiveFilters}
       />

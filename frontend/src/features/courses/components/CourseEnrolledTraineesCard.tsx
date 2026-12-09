@@ -5,6 +5,7 @@ import { performanceApi } from '@/features/performance/services/performanceApi';
 import type { CoursePerformanceReportDTO } from '@/core/performance/types';
 import { Icon } from '@/shared/ui/Icon';
 import { Badge } from '@/shared/ui/Badge';
+import { TemporaryBadge } from '@/shared/ui/TemporaryBadge';
 import { Button } from '@/shared/ui/Button';
 
 export interface CourseEnrolledTraineesModalProps {
@@ -301,19 +302,22 @@ export const CourseEnrolledTraineesModal: React.FC<CourseEnrolledTraineesModalPr
                                   {(trainee.name || 'م').trim().slice(0, 2)}
                                 </div>
                                 <div className="min-w-0">
-                                  {canLinkToUserProfile ? (
-                                    <Link
-                                      to={`/users/${trainee.userId}`}
-                                      onClick={onClose}
-                                      className="font-bold text-text-heading hover:text-primary transition-colors block truncate"
-                                    >
-                                      {trainee.name}
-                                    </Link>
-                                  ) : (
-                                    <span className="font-bold text-text-heading block truncate">
-                                      {trainee.name}
-                                    </span>
-                                  )}
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    {canLinkToUserProfile ? (
+                                      <Link
+                                        to={`/users/${trainee.userId}`}
+                                        onClick={onClose}
+                                        className="font-bold text-text-heading hover:text-primary transition-colors block truncate"
+                                      >
+                                        {trainee.name}
+                                      </Link>
+                                    ) : (
+                                      <span className="font-bold text-text-heading block truncate">
+                                        {trainee.name}
+                                      </span>
+                                    )}
+                                    <TemporaryBadge isTemporary={trainee.isTemporary} />
+                                  </div>
                                   {trainee.jobTitle && (
                                     <span className="text-[11px] text-text-muted block truncate">
                                       {trainee.jobTitle}

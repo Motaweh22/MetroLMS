@@ -10,6 +10,7 @@ import { useAuth } from '@/features/auth/hooks/useAuth';
 import { canActorManageTargetAccount } from '@/core/permissions/policy';
 import { resolveCanonicalUserId } from '@/core/auth/canonicalIdentity';
 import { Badge, type BadgeVariant } from '@/shared/ui/Badge';
+import { TemporaryBadge } from '@/shared/ui/TemporaryBadge';
 import { Icon } from '@/shared/ui/Icon';
 import { Button } from '@/shared/ui/Button';
 import { StyledSelect } from '@/shared/ui/StyledSelect';
@@ -181,6 +182,7 @@ export const UserTable: React.FC<UserTableProps> = ({
                               </span>
                             </>
                           )}
+                          <TemporaryBadge isTemporary={u.isTemporary} />
                           {u.nameEn && (
                             <>
                               <span className="text-text-muted/60">•</span>

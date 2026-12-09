@@ -80,6 +80,7 @@ interface FormState {
   jobTitle: string;
   leadershipTitle: string;
   department: string;
+  isTemporary: boolean;
   role: UserRole | '';
   status: UserStatus | '';
   password: string;
@@ -131,6 +132,7 @@ const INITIAL_FORM_STATE: FormState = {
   jobTitle: '',
   leadershipTitle: '',
   department: '',
+  isTemporary: false,
   role: '',
   status: '',
   password: '',
@@ -505,6 +507,7 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
         appointmentDate: formData.appointmentDate,
         serviceEndDate: formData.serviceEndDate || null,
         registrationType: isExternalTraining ? 'external_training' : 'internal_employee',
+        isTemporary: isExternalTraining ? false : formData.isTemporary,
         sectorId: !isExternalTraining && formData.sectorKey ? Number(formData.sectorKey) : null,
         departmentId: matchedDeptObj ? Number(matchedDeptObj.id) : null,
         jobTitleId: matchedJobObj ? Number(matchedJobObj.id) : null,
@@ -1038,6 +1041,23 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
               <span className="text-[11px] text-danger">{errors.serviceEndDate}</span>
             )}
           </div>
+
+          {!isExternalTraining && (
+            <div className="md:col-span-2 flex items-center gap-2.5 pt-1">
+              <input
+                id="add-user-is-temporary"
+                data-testid="add-user-is-temporary-checkbox"
+                type="checkbox"
+                disabled={isSubmitting}
+                checked={formData.isTemporary}
+                onChange={(e) => updateField('isTemporary', e.target.checked)}
+                className="w-4 h-4 rounded border-border text-primary focus:ring-primary cursor-pointer"
+              />
+              <label htmlFor="add-user-is-temporary" className="text-xs font-semibold text-text cursor-pointer select-none">
+                موظف بعقد مؤقت <span className="text-text-muted font-normal">(يُميَّز بشارة «مؤقت» في المنصة)</span>
+              </label>
+            </div>
+          )}
 
           <div className="flex flex-col gap-1.5">
             <label htmlFor="add-user-expected-retirement" className="text-xs font-semibold text-text">

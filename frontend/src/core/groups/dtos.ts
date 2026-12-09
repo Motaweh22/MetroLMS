@@ -228,6 +228,7 @@ export interface CandidateTraineeDTO {
   email: string;
   department?: string;
   jobTitle?: string;
+  isTemporary?: boolean;
 }
 
 export interface CandidateLecturerDTO {

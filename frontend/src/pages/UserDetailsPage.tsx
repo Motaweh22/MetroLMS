@@ -19,6 +19,7 @@ import { SuspendUserModal } from '@/features/user-management/components/SuspendU
 import { EditUserModal } from '@/features/user-management/components/EditUserModal';
 import { DeleteUserModal } from '@/features/user-management/components/DeleteUserModal';
 import { Badge, type BadgeVariant } from '@/shared/ui/Badge';
+import { TemporaryBadge } from '@/shared/ui/TemporaryBadge';
 import { Button } from '@/shared/ui/Button';
 import { Icon } from '@/shared/ui/Icon';
 import { Alert } from '@/shared/ui/Alert';
@@ -232,6 +233,7 @@ export const UserDetailsPage: React.FC = () => {
                 <span className="font-mono text-xs bg-bg-alt text-text-muted px-2 py-0.5 rounded border border-border">
                   {user.id}
                 </span>
+                <TemporaryBadge isTemporary={user.isTemporary} />
                 {user.nameEn && (
                   <span className="text-xs text-text-muted" dir="ltr">
                     {user.nameEn}

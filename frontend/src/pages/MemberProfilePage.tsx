@@ -8,6 +8,7 @@ import {
 import { UserCoursesAndGroupsPanel } from '@/features/user-management/components/UserCoursesAndGroupsPanel';
 import { Card, CardContent } from '@/shared/ui/Card';
 import { Badge } from '@/shared/ui/Badge';
+import { TemporaryBadge } from '@/shared/ui/TemporaryBadge';
 import { Button } from '@/shared/ui/Button';
 import { Alert } from '@/shared/ui/Alert';
 import { Icon } from '@/shared/ui/Icon';
@@ -143,6 +144,7 @@ export const MemberProfilePage: React.FC = () => {
                 <Badge variant={user.status === 'suspended' ? 'warning' : 'success'} size="sm">
                   {user.status === 'suspended' ? 'معطل' : 'نشط'}
                 </Badge>
+                <TemporaryBadge isTemporary={(user as { isTemporary?: boolean }).isTemporary} />
               </div>
               <p className="text-xs text-text-muted">
                 {user.jobTitle || 'عضو بالمنظومة'}

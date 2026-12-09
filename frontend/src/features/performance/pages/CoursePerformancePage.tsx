@@ -7,6 +7,7 @@ import { Card, CardContent } from '@/shared/ui/Card';
 import { Button } from '@/shared/ui/Button';
 import { Icon } from '@/shared/ui/Icon';
 import { Alert } from '@/shared/ui/Alert';
+import { TemporaryBadge } from '@/shared/ui/TemporaryBadge';
 
 export const CoursePerformancePage: React.FC = () => {
   const { courseId } = useParams<{ courseId: string }>();
@@ -295,7 +296,10 @@ export const CoursePerformancePage: React.FC = () => {
                               {trainee.name ? trainee.name.trim()[0] : 'م'}
                             </div>
                             <div>
-                              <div className="font-bold text-text-heading">{trainee.name}</div>
+                              <div className="font-bold text-text-heading flex items-center gap-1.5">
+                                <span>{trainee.name}</span>
+                                <TemporaryBadge isTemporary={trainee.isTemporary} />
+                              </div>
                               <div className="text-[11px] text-text-muted">
                                 {trainee.jobTitle}
                                 {(trainee as { sector?: string }).sector ? ` • ${(trainee as { sector?: string }).sector}` : ''}

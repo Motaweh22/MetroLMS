@@ -18,6 +18,8 @@ export interface UserFilterBarProps {
   selectedSector?: string | 'all';
   onSectorChange?: (s: string | 'all') => void;
   availableSectors?: string[];
+  selectedTemporary?: 'all' | 'temporary' | 'permanent';
+  onTemporaryChange?: (t: 'all' | 'temporary' | 'permanent') => void;
   onReset: () => void;
   hasActiveFilters: boolean;
 }
@@ -35,6 +37,8 @@ export const UserFilterBar: React.FC<UserFilterBarProps> = ({
   selectedSector = 'all',
   onSectorChange,
   availableSectors = [],
+  selectedTemporary = 'all',
+  onTemporaryChange,
   onReset,
   hasActiveFilters,
 }) => {
@@ -171,6 +175,31 @@ export const UserFilterBar: React.FC<UserFilterBarProps> = ({
             ]}
           />
         </div>
+
+        {/* Temporary Contract Filter */}
+        {onTemporaryChange && (
+          <div>
+            <label
+              htmlFor="user-temporary-filter"
+              className="block text-xs font-semibold text-text-muted mb-1.5"
+            >
+              نوع التعاقد
+            </label>
+            <StyledSelect
+              id="user-temporary-filter"
+              dataTestId="temporary-filter-select"
+              size="sm"
+              buttonClassName="bg-bg-alt/50"
+              value={selectedTemporary}
+              onChange={(val) => onTemporaryChange(val as 'all' | 'temporary' | 'permanent')}
+              options={[
+                { value: 'all', label: 'الكل' },
+                { value: 'temporary', label: 'مؤقت' },
+                { value: 'permanent', label: 'دائم' },
+              ]}
+            />
+          </div>
+        )}
 
         {/* Reset Filters Action */}
         <div className="flex items-end">

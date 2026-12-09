@@ -13,6 +13,7 @@ import type {
 import { Card } from '@/shared/ui/Card';
 import { Button } from '@/shared/ui/Button';
 import { Badge } from '@/shared/ui/Badge';
+import { TemporaryBadge } from '@/shared/ui/TemporaryBadge';
 import { Icon } from '@/shared/ui/Icon';
 import { StyledSelect } from '@/shared/ui/StyledSelect';
 import { Alert } from '@/shared/ui/Alert';
@@ -1647,7 +1648,10 @@ export const GroupMonitoringPage: React.FC = () => {
                       return (
                         <tr key={t.userId} className="hover:bg-bg/50 transition-colors">
                           <td className="py-3 px-4">
-                            <div className="font-bold text-text-heading">{t.userName}</div>
+                            <div className="font-bold text-text-heading flex items-center gap-1.5">
+                              <span>{t.userName}</span>
+                              <TemporaryBadge isTemporary={t.isTemporary} />
+                            </div>
                             {t.email && (
                               <div className="text-[11px] text-text-muted">{t.email}</div>
                             )}
