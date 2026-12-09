@@ -139,28 +139,30 @@ export const AudienceSelectionModal: React.FC<AudienceSelectionModalProps> = ({
                   aria-checked={isSelected}
                   data-testid={`${dataTestId}-option-${item.id}`}
                   onClick={() => toggleItem(item.id)}
-                  className={`w-full text-right px-3 py-2.5 rounded-xl border text-xs sm:text-sm flex items-center justify-between gap-3 transition-colors ${
+                  className={`w-full text-right px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm flex items-start gap-2.5 transition-colors ${
                     isSelected
                       ? 'bg-primary/10 border-primary text-primary font-semibold'
                       : 'bg-surface border-border text-text hover:bg-bg'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      aria-hidden="true"
-                      className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
-                        isSelected
-                          ? 'bg-primary border-primary text-white'
-                          : 'bg-bg border-border'
-                      }`}
-                    >
-                      {isSelected && <Icon name="check" size={12} />}
-                    </span>
-                    <span className="truncate">{item.label}</span>
+                  <span
+                    aria-hidden="true"
+                    className={`w-4 h-4 mt-0.5 rounded border flex items-center justify-center shrink-0 transition-colors ${
+                      isSelected
+                        ? 'bg-primary border-primary text-white'
+                        : 'bg-bg border-border'
+                    }`}
+                  >
+                    {isSelected && <Icon name="check" size={12} />}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <span className="block leading-snug break-words">{item.label}</span>
+                    {item.subtitle && (
+                      <span className="block text-[11px] font-normal text-text-muted mt-0.5 leading-snug">
+                        {item.subtitle}
+                      </span>
+                    )}
                   </div>
-                  {item.subtitle && (
-                    <span className="text-[11px] text-text-muted shrink-0">{item.subtitle}</span>
-                  )}
                 </button>
               );
             })
