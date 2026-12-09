@@ -277,7 +277,9 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
 
   // --- Target Audience Catalogs ---
   const [orgSectors, setOrgSectors] = useState<Array<{ id: number; nameAr: string; isOfficialSector?: boolean }>>([]);
-  const [orgDepartments, setOrgDepartments] = useState<Array<{ id: number; nameAr: string; sectorNameAr?: string | null }>>([]);
+  const [orgDepartments, setOrgDepartments] = useState<
+    Array<{ id: number; nameAr: string; sectorId?: number | null; sectorNameAr?: string | null }>
+  >([]);
   const [orgJobTitles, setOrgJobTitles] = useState<
     Array<{ id: number; nameAr: string; departmentId?: number | null }>
   >([]);
@@ -310,7 +312,9 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
       apiClient<{ sectors?: Array<{ id: number; nameAr: string; isOfficialSector?: boolean }> }>(
         '/api/admin/organization/sectors?activeOnly=true'
       ),
-      apiClient<{ departments?: Array<{ id: number; nameAr: string; sectorNameAr?: string | null }> }>(
+      apiClient<{
+        departments?: Array<{ id: number; nameAr: string; sectorId?: number | null; sectorNameAr?: string | null }>;
+      }>(
         '/api/admin/organization/departments?activeOnly=true'
       ),
       apiClient<{ jobTitles?: Array<{ id: number; nameAr: string; departmentId?: number | null }> }>(
@@ -340,10 +344,88 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
     };
   }, []);
 
+  const selectedSectorIds = course.targetSectorIds || [];
+  const selectedDepartmentIds = course.targetDepartmentIds || [];
+
+  const filteredOrgDepartments =
+    selectedSectorIds.length > 0
+      ? orgDepartments.filter((d) => d.sectorId != null && selectedSectorIds.includes(d.sectorId))
+      : orgDepartments;
+
+  const allowedDeptIdsForJobs =
+    selectedDepartmentIds.length > 0
+      ? new Set(selectedDepartmentIds)
+      : selectedSectorIds.length > 0
+        ? new Set(filteredOrgDepartments.map((d) => d.id))
+        : null;
+
+  const filteredOrgJobTitles =
+    allowedDeptIdsForJobs !== null
+      ? orgJobTitles.filter((j) => j.departmentId != null && allowedDeptIdsForJobs.has(j.departmentId))
+      : orgJobTitles;
+
   const handleSaveAudienceIds = (
     field: 'targetSectorIds' | 'targetDepartmentIds' | 'targetJobTitleIds' | 'targetMetroLineIds',
     nextIds: number[]
   ) => {
+    if (field === 'targetSectorIds') {
+      const nextDeptIds =
+        nextIds.length > 0
+          ? (course.targetDepartmentIds || []).filter((did) => {
+              const dept = orgDepartments.find((d) => d.id === did);
+              return dept?.sectorId != null && nextIds.includes(dept.sectorId);
+            })
+          : course.targetDepartmentIds || [];
+      const validDeptSet =
+        nextDeptIds.length > 0
+          ? new Set(nextDeptIds)
+          : nextIds.length > 0
+            ? new Set(
+                orgDepartments
+                  .filter((d) => d.sectorId != null && nextIds.includes(d.sectorId))
+                  .map((d) => d.id)
+              )
+            : null;
+      const nextJobIds =
+        validDeptSet !== null
+          ? (course.targetJobTitleIds || []).filter((jid) => {
+              const job = orgJobTitles.find((j) => j.id === jid);
+              return job?.departmentId != null && validDeptSet.has(job.departmentId);
+            })
+          : course.targetJobTitleIds || [];
+      const nextJobNames = orgJobTitles.filter((j) => nextJobIds.includes(j.id)).map((j) => j.nameAr);
+      onChange({
+        ...course,
+        targetSectorIds: nextIds,
+        targetDepartmentIds: nextDeptIds,
+        targetJobTitleIds: nextJobIds,
+        targetJobTitles: nextJobNames,
+      });
+      return;
+    }
+    if (field === 'targetDepartmentIds') {
+      const validDeptSet =
+        nextIds.length > 0
+          ? new Set(nextIds)
+          : selectedSectorIds.length > 0
+            ? new Set(filteredOrgDepartments.map((d) => d.id))
+            : null;
+      const nextJobIds =
+        validDeptSet !== null
+          ? (course.targetJobTitleIds || []).filter((jid) => {
+              const job = orgJobTitles.find((j) => j.id === jid);
+              return job?.departmentId != null && validDeptSet.has(job.departmentId);
+            })
+          : course.targetJobTitleIds || [];
+      const nextJobNames = orgJobTitles.filter((j) => nextJobIds.includes(j.id)).map((j) => j.nameAr);
+      onChange({
+        ...course,
+        targetDepartmentIds: nextIds,
+        targetJobTitleIds: nextJobIds,
+        targetJobTitles: nextJobNames,
+      });
+      return;
+    }
     if (field === 'targetJobTitleIds') {
       const selectedNames = orgJobTitles.filter((j) => nextIds.includes(j.id)).map((j) => j.nameAr);
       onChange({ ...course, targetJobTitleIds: nextIds, targetJobTitles: selectedNames });
@@ -867,11 +949,15 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
             {/* B. Target Departments */}
             <AudienceSectionCard
               title="الإدارات المستهدفة"
-              description="تحديد القطاعات والإدارات التنظيمية المؤهلة للدورة"
+              description={
+                selectedSectorIds.length > 0
+                  ? 'تُصفّى الإدارات تلقائياً بناءً على القطاعات المختارة أعلاه'
+                  : 'تحديد الإدارات التنظيمية المؤهلة للدورة'
+              }
               summaryText={
                 (course.targetDepartmentIds || []).length > 0
-                  ? `${(course.targetDepartmentIds || []).length} قطاعاً محدداً`
-                  : 'لم يتم تحديد قطاعات'
+                  ? `${(course.targetDepartmentIds || []).length} إدارة محددة`
+                  : 'لم يتم تحديد إدارات'
               }
               hasSelection={(course.targetDepartmentIds || []).length > 0}
               isExpanded={expandedAudience.departments}
@@ -881,7 +967,7 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
               editTestId="edit-audience-departments-btn"
             >
               {(course.targetDepartmentIds || []).length === 0 ? (
-                <p className="text-xs text-text-muted">لم يتم تحديد أي قطاع أو إدارة بعد.</p>
+                <p className="text-xs text-text-muted">لم يتم تحديد أي إدارة بعد.</p>
               ) : (
                 <div className="flex flex-wrap gap-1.5">
                   {(course.targetDepartmentIds || []).map((id) => (
@@ -1005,8 +1091,12 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
           <AudienceSelectionModal
             isOpen={activeAudienceModal === 'departments'}
             title="تحديد الإدارات المستهدفة"
-            description="اختر الإدارات التي يحق لمنتسبيها رؤية هذه الدورة."
-            items={orgDepartments.map((d) => ({
+            description={
+              selectedSectorIds.length > 0
+                ? 'تظهر الإدارات التابعة للقطاعات المختارة فقط لضمان تطابق الفئة المستهدفة.'
+                : 'اختر الإدارات التي يحق لمنتسبيها رؤية هذه الدورة (أو اختر قطاعاً أولاً لتضييق القائمة).'
+            }
+            items={filteredOrgDepartments.map((d) => ({
               id: d.id,
               label: d.nameAr,
               subtitle: d.sectorNameAr || undefined,
@@ -1021,8 +1111,14 @@ export const MetadataEditor: React.FC<MetadataEditorProps> = ({
           <AudienceSelectionModal
             isOpen={activeAudienceModal === 'jobTitles'}
             title="تحديد المسميات الوظيفية المستهدفة"
-            description="اختر المسميات الوظيفية المستهدفة من دليل الوظائف."
-            items={orgJobTitles.map((j) => ({
+            description={
+              selectedDepartmentIds.length > 0
+                ? 'تظهر المسميات الوظيفية التابعة للإدارات المختارة فقط.'
+                : selectedSectorIds.length > 0
+                  ? 'تظهر المسميات الوظيفية التابعة لإدارات القطاعات المختارة فقط.'
+                  : 'اختر المسميات الوظيفية المستهدفة من دليل الوظائف.'
+            }
+            items={filteredOrgJobTitles.map((j) => ({
               id: j.id,
               label: j.nameAr,
               subtitle: j.departmentId ? deptNameById.get(j.departmentId) : undefined,
