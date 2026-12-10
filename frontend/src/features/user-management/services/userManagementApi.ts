@@ -45,6 +45,55 @@ export const userManagementApi = {
   },
 
   /**
+   * Fetch a single server-paginated page of managed users
+   */
+  async getManagedUsersPage(
+    params: UserFilterParams & {
+      page?: number;
+      pageSize?: number;
+      sector?: string;
+      isTemporary?: 'all' | 'temporary' | 'permanent';
+    },
+    options?: RequestOptions
+  ): Promise<{
+    users: ManagedUserDTO[];
+    pagination: { page: number; pageSize: number; total: number; totalPages: number };
+  }> {
+    const searchParams = new URLSearchParams();
+    searchParams.set('page', String(params.page ?? 1));
+    searchParams.set('pageSize', String(params.pageSize ?? 25));
+    if (params.query && params.query.trim()) {
+      searchParams.set('query', params.query.trim());
+    }
+    if (params.role && params.role !== 'all') {
+      searchParams.set('role', params.role);
+    }
+    if (params.status && params.status !== 'all') {
+      searchParams.set('status', params.status);
+    }
+    if (params.department && params.department !== 'all') {
+      searchParams.set('department', params.department);
+    }
+    if (params.sector && params.sector !== 'all') {
+      searchParams.set('sector', params.sector);
+    }
+    if (params.isTemporary === 'temporary') {
+      searchParams.set('isTemporary', 'true');
+    } else if (params.isTemporary === 'permanent') {
+      searchParams.set('isTemporary', 'false');
+    }
+
+    const endpoint = `/api/admin/users?${searchParams.toString()}`;
+    return apiClient<{
+      users: ManagedUserDTO[];
+      pagination: { page: number; pageSize: number; total: number; totalPages: number };
+    }>(endpoint, {
+      method: 'GET',
+      ...options,
+    });
+  },
+
+  /**
    * Create a new user in the centralized user directory (Phase 2)
    */
   async createUser(

@@ -7,6 +7,7 @@ import secrets
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Case, IntegerField, Q, Value, When
 from django.utils.dateparse import parse_date
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -15,6 +16,7 @@ from rest_framework.views import APIView
 
 from apps.identity.api.serializers.auth import AuthenticatedUserSerializer
 from apps.identity.models import User
+from apps.identity.models.entities import compute_age
 from apps.identity.services.auth_service import invalidate_user_sessions
 from apps.identity.services.user_deletion_service import UserDeletionError, delete_user_with_d01_cascade
 from apps.identity.services.user_overview_service import get_user_courses_and_groups_overview
@@ -271,6 +273,7 @@ def _serialize_managed_user(
         "gender": user.gender or "male",
         "genderLabel": _gender_label_ar(user.gender),
         "dateOfBirth": user.date_of_birth.isoformat() if user.date_of_birth else None,
+        "age": compute_age(user.date_of_birth) if user.date_of_birth else user.age,
         "appointmentDate": user.appointment_date.isoformat() if user.appointment_date else None,
         "serviceEndDate": user.service_end_date.isoformat() if user.service_end_date else None,
         "expectedRetirementDate": (
@@ -328,6 +331,7 @@ class ProfileView(APIView):
         user_data["gender"] = user.gender or "male"
         user_data["genderLabel"] = _gender_label_ar(user.gender)
         user_data["dateOfBirth"] = user.date_of_birth.isoformat() if user.date_of_birth else None
+        user_data["age"] = compute_age(user.date_of_birth) if user.date_of_birth else user.age
         user_data["appointmentDate"] = user.appointment_date.isoformat() if user.appointment_date else None
         user_data["serviceEndDate"] = user.service_end_date.isoformat() if user.service_end_date else None
         user_data["address"] = user.address or ""
@@ -371,16 +375,35 @@ class AdminUserListView(APIView):
     def get(self, request: Request):
         if request.user.role_id not in {"developer", "super_admin", "admin", "assistant_admin"}:
             return error_response("PERMISSION_DENIED", "ليس لديك صلاحية عرض دليل المستخدمين.", status.HTTP_403_FORBIDDEN)
-        qs = User.objects.select_related("marital_status", "military_service_status", "metro_line").all().order_by("id")
+        role_rank = Case(
+            When(role_id="developer", then=Value(0)),
+            When(role_id="super_admin", then=Value(1)),
+            When(role_id="admin", then=Value(2)),
+            When(role_id="assistant_admin", then=Value(3)),
+            When(role_id="lecturer", then=Value(4)),
+            When(role_id="trainee", then=Value(5)),
+            default=Value(99),
+            output_field=IntegerField(),
+        )
+        qs = (
+            User.objects.select_related("marital_status", "military_service_status", "metro_line")
+            .annotate(_role_rank=role_rank)
+            .order_by("_role_rank", "id")
+        )
         if request.user.role_id != "developer":
             qs = qs.exclude(role_id="developer")
         role_filter = request.query_params.get("role")
         if role_filter:
             mapped = "trainee" if role_filter == "user" else role_filter
             qs = qs.filter(role_id=mapped)
-        status_filter = request.query_params.get("status")
+        status_filter = str(request.query_params.get("status") or "").strip()
         if status_filter:
-            qs = qs.filter(status=status_filter)
+            if status_filter.lower() == "active":
+                qs = qs.filter(status="Active")
+            elif status_filter.lower() == "suspended":
+                qs = qs.filter(status="Suspended")
+            else:
+                qs = qs.filter(status=status_filter)
         reg_type_filter = request.query_params.get("registrationType")
         if reg_type_filter in {"internal_employee", "external_training"}:
             qs = qs.filter(registration_type=reg_type_filter)
@@ -392,6 +415,38 @@ class AdminUserListView(APIView):
         sector_id_filter = request.query_params.get("sectorId")
         if sector_id_filter and str(sector_id_filter).isdigit():
             qs = qs.filter(user_departments__department__sector_id=int(sector_id_filter)).distinct()
+        sector_name_filter = str(request.query_params.get("sector") or "").strip()
+        if sector_name_filter == "__external__":
+            qs = qs.filter(registration_type="external_training")
+        elif sector_name_filter == "__unassigned__":
+            qs = qs.filter(registration_type="internal_employee", user_departments__isnull=True)
+        elif sector_name_filter and sector_name_filter != "all":
+            qs = qs.filter(
+                registration_type="internal_employee",
+                user_departments__department__sector__name_ar=sector_name_filter,
+            ).distinct()
+        dept_filter = str(request.query_params.get("department") or "").strip()
+        if dept_filter == "__unassigned__":
+            qs = qs.filter(
+                Q(user_departments__isnull=True) | Q(user_departments__department__name_ar="غير محدد")
+            ).distinct()
+        elif dept_filter and dept_filter != "all":
+            qs = qs.filter(user_departments__department__name_ar=dept_filter).distinct()
+        query_filter = str(
+            request.query_params.get("query") or request.query_params.get("search") or ""
+        ).strip()
+        if query_filter:
+            q_obj = (
+                Q(full_name__icontains=query_filter)
+                | Q(full_name_en__icontains=query_filter)
+                | Q(employee_number__icontains=query_filter)
+                | Q(phone_e164__icontains=query_filter)
+                | Q(email__icontains=query_filter)
+                | Q(national_id__icontains=query_filter)
+            )
+            if query_filter.isdigit():
+                q_obj |= Q(id=int(query_filter))
+            qs = qs.filter(q_obj)
 
         from shared.db import chunked_in_queryset_list, slice_optional_pagination
 
@@ -1305,6 +1360,7 @@ class AdminUserTranscriptView(APIView):
             "gender": target.gender or "male",
             "genderLabel": _gender_label_ar(target.gender),
             "dateOfBirth": target.date_of_birth.isoformat() if target.date_of_birth else None,
+            "age": compute_age(target.date_of_birth) if target.date_of_birth else target.age,
             "appointmentDate": target.appointment_date.isoformat() if target.appointment_date else None,
             "serviceEndDate": target.service_end_date.isoformat() if target.service_end_date else None,
             "expectedRetirementDate": (

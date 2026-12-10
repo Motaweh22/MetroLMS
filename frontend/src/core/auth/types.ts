@@ -25,6 +25,7 @@ export interface User {
   jobTitle: string;
   initials: string;
   isTemporary?: boolean;
+  age?: number | null;
 }
 
 export interface AuthSession {

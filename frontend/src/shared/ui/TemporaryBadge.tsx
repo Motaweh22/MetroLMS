@@ -13,7 +13,7 @@ export const TemporaryBadge: React.FC<TemporaryBadgeProps> = ({ isTemporary, cla
   if (!isTemporary) return null;
   return (
     <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-700/50 whitespace-nowrap ${className}`}
+      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-300 whitespace-nowrap ${className}`}
       title="موظف بعقد مؤقت"
     >
       مؤقت

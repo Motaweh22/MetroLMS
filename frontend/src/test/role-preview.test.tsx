@@ -645,7 +645,6 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
       expect(screen.getByTestId('auth-role')).toHaveTextContent('developer');
     });
     expect(screen.getAllByRole('link', { name: /نظام التصميم/i }).length).toBeGreaterThan(0);
-    expect(screen.getByTestId('sidebar-brand-version')).toHaveTextContent('مترو القاهرة LMS • مرحلة 2');
 
     // Start previewing admin role within the same active RolePreviewProvider
     fireEvent.click(screen.getByTestId('start-admin-preview-btn'));
@@ -653,8 +652,8 @@ describe('Increment 5.2: Visual Role Preview Architecture (MFR-40, D-10)', () =>
     // Design system link is hidden during preview
     expect(screen.queryByRole('link', { name: /نظام التصميم/i })).not.toBeInTheDocument();
     // Brand labels render clean institutional text without prototype milestone labels
-    expect(screen.getByTestId('sidebar-brand-version')).toHaveTextContent('مترو القاهرة LMS');
-    expect(screen.getByTestId('sidebar-brand-version')).not.toHaveTextContent('مرحلة 2');
+    expect(screen.queryByTestId('sidebar-brand-version')).not.toBeInTheDocument();
+    expect(screen.queryByText(/مرحلة 2/)).not.toBeInTheDocument();
     expect(screen.getByTestId('mobile-drawer-brand-version')).toHaveTextContent(
       'المنظومة التدريبية الذكية لمترو القاهرة'
     );

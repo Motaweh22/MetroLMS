@@ -24,6 +24,7 @@ services:
       METROLMS_FRONTEND_DIST_DIR: "C:\\app\\frontend\\dist"
       METROLMS_MEDIA_ROOT: "C:\\MetroLMSMedia"
       METROLMS_RUN_MIGRATIONS_ON_START: "True"
+      METROLMS_AUTO_IMPORT_WORKFORCE: "True"
     volumes:
       - "${METROLMS_MEDIA_HOST_DIR:-D:\\MetroLMSMedia}:C:\\MetroLMSMedia"
     restart: unless-stopped

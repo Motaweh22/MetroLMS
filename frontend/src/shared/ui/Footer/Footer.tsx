@@ -27,7 +27,9 @@ export const Footer: React.FC<FooterProps> = ({ userRole: _userRole }) => {
             الشركة المصرية لإدارة وتشغيل المترو
           </span>
           <span className="hidden sm:inline text-border">•</span>
-          <span>الإدارة العامة للتدريب وتنمية المهارات البشرية</span>
+          <span>الإدارة العامة للتدريب</span>
+          <span className="hidden sm:inline text-border">•</span>
+          <span>الإدارة العامة لتخطيط وتطوير نظم المعلومات والتحول الرقمي</span>
         </div>
 
         {/* System Build Status & Roadmap Link */}

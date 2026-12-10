@@ -5,6 +5,7 @@ from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.contrib.sessions.base_session import AbstractBaseSession, BaseSessionManager
 from django.db import models
 from django.db.models import F, Q
+from django.utils import timezone
 
 from shared.validators import (
     normalize_email_optional,
@@ -29,6 +30,14 @@ USER_STATUS_CHOICES = [
     ("Active", "Active"),
     ("Suspended", "Suspended"),
 ]
+
+
+def compute_age(dob, today=None) -> int | None:
+    """Compute completed years of age from date_of_birth."""
+    if dob is None:
+        return None
+    ref = today or timezone.localdate()
+    return ref.year - dob.year - ((ref.month, ref.day) < (dob.month, dob.day))
 
 
 class RolePolicy(models.Model):
@@ -118,6 +127,7 @@ class User(AbstractBaseUser):
     postgraduate_degrees_json = models.JSONField(null=True, blank=True, default=list)
     address = models.CharField(max_length=500, validators=[validate_non_empty_text])
     date_of_birth = models.DateField(validators=[validate_cairo_past_date])
+    age = models.PositiveSmallIntegerField(null=True, blank=True)
     service_end_date = models.DateField(null=True, blank=True)
     expected_retirement_date = models.DateField(null=True, blank=True)
     metro_line = models.ForeignKey(
@@ -184,10 +194,24 @@ class User(AbstractBaseUser):
                 name="uq_identity_user_employee_number_not_null",
             ),
         ]
+        indexes = [
+            models.Index(fields=["role", "id"], name="ix_identity_user_role_id"),
+        ]
 
     @property
     def is_active(self) -> bool:
         return self.status == "Active"
+
+    def save(self, *args, **kwargs):
+        if self.date_of_birth is not None:
+            self.age = compute_age(self.date_of_birth)
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None:
+                fields = list(update_fields)
+                if "date_of_birth" in fields and "age" not in fields:
+                    fields.append("age")
+                    kwargs["update_fields"] = fields
+        super().save(*args, **kwargs)
 
     def __str__(self) -> str:
         return f"{self.full_name} ({self.phone_e164})"

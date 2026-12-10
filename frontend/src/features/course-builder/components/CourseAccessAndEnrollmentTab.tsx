@@ -98,6 +98,7 @@ export const CourseAccessAndEnrollmentTab: React.FC<CourseAccessAndEnrollmentTab
   >([]);
   const [selectedUserIds, setSelectedUserIds] = useState<number[]>([]);
   const [isAddingMembers, setIsAddingMembers] = useState(false);
+  const [visibleCandidateCount, setVisibleCandidateCount] = useState(25);
 
   const loadAccessData = useCallback(async () => {
     setIsLoadingMeta(true);
@@ -126,6 +127,7 @@ export const CourseAccessAndEnrollmentTab: React.FC<CourseAccessAndEnrollmentTab
     setIsAddMemberOpen(true);
     setSelectedUserIds([]);
     setMemberSearch('');
+    setVisibleCandidateCount(25);
     try {
       const users = await userManagementApi.getManagedUsers();
       const enrolledIds = new Set(enrollments.map((e) => e.userId));
@@ -154,6 +156,20 @@ export const CourseAccessAndEnrollmentTab: React.FC<CourseAccessAndEnrollmentTab
         (u.department || '').toLowerCase().includes(q)
     );
   }, [candidateUsers, memberSearch]);
+
+  const visibleCandidates = useMemo(
+    () => filteredCandidates.slice(0, visibleCandidateCount),
+    [filteredCandidates, visibleCandidateCount]
+  );
+
+  const handleCandidatesScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 40) {
+      setVisibleCandidateCount((prev) =>
+        prev < filteredCandidates.length ? Math.min(prev + 25, filteredCandidates.length) : prev
+      );
+    }
+  };
 
   const handleConfirmAddMembers = async () => {
     if (selectedUserIds.length === 0) return;
@@ -551,46 +567,59 @@ export const CourseAccessAndEnrollmentTab: React.FC<CourseAccessAndEnrollmentTab
             <input
               type="text"
               value={memberSearch}
-              onChange={(e) => setMemberSearch(e.target.value)}
+              onChange={(e) => {
+                setMemberSearch(e.target.value);
+                setVisibleCandidateCount(25);
+              }}
               placeholder="ابحث بالاسم أو البريد أو القطاع..."
               className="w-full rounded-xl border border-border px-3 py-2 text-xs"
             />
 
-            <div className="max-h-64 overflow-y-auto divide-y divide-border/60 border border-border rounded-xl">
+            <div
+              onScroll={handleCandidatesScroll}
+              className="max-h-64 overflow-y-auto overflow-x-hidden divide-y divide-border/60 border border-border rounded-xl"
+            >
               {filteredCandidates.length === 0 ? (
                 <p className="p-4 text-xs text-text-muted text-center">لا يوجد متدربون متاحون للإضافة.</p>
               ) : (
-                filteredCandidates.map((u) => {
-                  const checked = selectedUserIds.includes(u.id);
-                  return (
-                    <label
-                      key={u.id}
-                      className="flex items-center justify-between gap-3 p-3 hover:bg-surface cursor-pointer text-xs"
-                    >
-                      <div className="flex items-center gap-2.5">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() =>
-                            setSelectedUserIds((prev) =>
-                              prev.includes(u.id) ? prev.filter((id) => id !== u.id) : [...prev, u.id]
-                            )
-                          }
-                          className="w-4 h-4 accent-primary"
-                        />
-                        <div>
-                          <div className="font-bold text-text-heading">{u.name}</div>
-                          <div className="text-[11px] text-text-muted">{u.email || '—'}</div>
+                <>
+                  {visibleCandidates.map((u) => {
+                    const checked = selectedUserIds.includes(u.id);
+                    return (
+                      <label
+                        key={u.id}
+                        className="flex items-center justify-between gap-3 p-3 hover:bg-surface cursor-pointer text-xs min-w-0"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setSelectedUserIds((prev) =>
+                                prev.includes(u.id) ? prev.filter((id) => id !== u.id) : [...prev, u.id]
+                              )
+                            }
+                            className="w-4 h-4 accent-primary shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-bold text-text-heading truncate">{u.name}</div>
+                            <div className="text-[11px] text-text-muted truncate">{u.email || '—'}</div>
+                          </div>
                         </div>
-                      </div>
-                      {u.department && (
-                        <Badge variant="neutral" size="sm">
-                          {u.department}
-                        </Badge>
-                      )}
-                    </label>
-                  );
-                })
+                        {u.department && (
+                          <Badge variant="neutral" size="sm" className="shrink-0 max-w-[150px] truncate">
+                            {u.department}
+                          </Badge>
+                        )}
+                      </label>
+                    );
+                  })}
+                  {visibleCandidateCount < filteredCandidates.length && (
+                    <div className="p-2.5 text-center text-[11px] text-text-muted bg-neutral-light/30">
+                      عرض {visibleCandidates.length} من أصل {filteredCandidates.length} — مرّر لأسفل لتحميل المزيد
+                    </div>
+                  )}
+                </>
               )}
             </div>
 

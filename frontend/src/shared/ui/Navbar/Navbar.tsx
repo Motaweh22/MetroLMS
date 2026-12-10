@@ -80,7 +80,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           >
             {/* Horizontal logo on larger screens, compact logo on mobile */}
             <div className="hidden sm:block">
-              <BrandLogo variant="navbar" size="sm" showSubtitle={false} />
+              <BrandLogo variant="navbar" size="sm" showSubtitle={true} />
             </div>
             <div className="sm:hidden">
               <BrandLogo variant="icon-only" logoAsset="emblem" size="sm" />

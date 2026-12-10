@@ -126,8 +126,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         })}
       </nav>
 
-      {/* Sidebar Bottom Footer: Collapse Toggle & Version */}
-      <div className="p-3 border-t border-border bg-neutral-light/40 space-y-2">
+      {/* Sidebar Bottom Footer: Collapse Toggle */}
+      <div className="p-3 border-t border-border bg-neutral-light/40">
         <Button
           variant="ghost"
           size="sm"
@@ -138,19 +138,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         >
           {!isCollapsed && 'طي القائمة الجانبية'}
         </Button>
-
-        {!isCollapsed && (
-          <div className="text-center pt-1 border-t border-border/40">
-            <span
-              className="text-[10px] text-text-muted font-medium"
-              data-testid="sidebar-brand-version"
-            >
-              {user?.role === 'developer' && !isPreviewing
-                ? 'مترو القاهرة LMS • مرحلة 2'
-                : 'مترو القاهرة LMS'}
-            </span>
-          </div>
-        )}
       </div>
     </aside>
   );

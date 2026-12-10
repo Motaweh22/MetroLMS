@@ -362,6 +362,12 @@ export const UserDetailsPage: React.FC = () => {
             </span>
           </div>
           <div>
+            <span className="text-text-muted block text-[11px] mb-0.5">العمر</span>
+            <span className="font-medium text-text tabular-nums">
+              {user.age != null ? `${user.age} سنة` : '—'}
+            </span>
+          </div>
+          <div>
             <span className="text-text-muted block text-[11px] mb-0.5">النوع</span>
             <span className="font-medium text-text">
               {user.genderLabel || (user.gender === 'female' ? 'أنثى' : 'ذكر')}

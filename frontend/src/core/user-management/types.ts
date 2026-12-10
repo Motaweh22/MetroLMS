@@ -231,6 +231,7 @@ export interface ManagedUserDTO {
   genderLabel?: string;
   nationalId?: string;
   dateOfBirth?: string | null;
+  age?: number | null;
   appointmentDate?: string | null;
   serviceEndDate?: string | null;
   expectedRetirementDate?: string | null;

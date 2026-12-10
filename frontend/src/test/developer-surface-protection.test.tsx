@@ -438,9 +438,8 @@ describe('Increment 5.1: Developer Surface Protection (MFR-25)', () => {
         </AuthProvider>
       );
 
-      const brandVersion = screen.getByTestId('sidebar-brand-version');
-      expect(brandVersion).toHaveTextContent('مترو القاهرة LMS');
-      expect(brandVersion).not.toHaveTextContent('مرحلة 2');
+      expect(screen.queryByTestId('sidebar-brand-version')).not.toBeInTheDocument();
+      expect(screen.queryByText(/مرحلة 2/)).not.toBeInTheDocument();
     });
 
     it('13. Prototype labels are hidden from non-Developer MobileDrawer views', () => {
@@ -588,9 +587,8 @@ describe('Increment 5.1: Developer Surface Protection (MFR-25)', () => {
 
       // Must strictly use authentic user.role ('admin') for developer-only elements
       expect(screen.queryByRole('link', { name: /معمل نظام التصميم/i })).not.toBeInTheDocument();
-      const brandVersion = screen.getByTestId('sidebar-brand-version');
-      expect(brandVersion).toHaveTextContent('مترو القاهرة LMS');
-      expect(brandVersion).not.toHaveTextContent('مرحلة 2');
+      expect(screen.queryByTestId('sidebar-brand-version')).not.toBeInTheDocument();
+      expect(screen.queryByText(/مرحلة 2/)).not.toBeInTheDocument();
     });
 
     it('18. LoginPage does not expose Developer-only design resources or prototype chrome', () => {

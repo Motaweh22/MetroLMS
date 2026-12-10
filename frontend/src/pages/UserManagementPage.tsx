@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import type { ManagedUserDTO, UserRole, UserStatus } from '@/core/user-management/types';
 import { mergeManagedUserUpdate } from '@/core/user-management/types';
+import { apiClient } from '@/core/api/apiClient';
 import { userManagementApi } from '@/features/user-management/services/userManagementApi';
-import { resolveCanonicalUserId } from '@/core/auth/canonicalIdentity';
 import { UserFilterBar } from '@/features/user-management/components/UserFilterBar';
 import { UserTable } from '@/features/user-management/components/UserTable';
 import { SuspendUserModal } from '@/features/user-management/components/SuspendUserModal';
@@ -13,6 +13,9 @@ import { Icon } from '@/shared/ui/Icon';
 import { Alert } from '@/shared/ui/Alert';
 import { Button } from '@/shared/ui/Button';
 import { useToast } from '@/shared/ui/Toast';
+
+let cachedOrgSectors: string[] | null = null;
+let cachedOrgDepartments: string[] | null = null;
 
 /**
  * Centrally Managed Administrator User Directory Page (/admin/users)
@@ -36,6 +39,7 @@ export const UserManagementPage: React.FC = () => {
 
   // Filter states
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [selectedRole, setSelectedRole] = useState<UserRole | 'all'>('all');
   const [selectedStatus, setSelectedStatus] = useState<UserStatus | 'all'>('all');
   const [selectedSector, setSelectedSector] = useState<string | 'all'>('all');
@@ -43,6 +47,12 @@ export const UserManagementPage: React.FC = () => {
   const [selectedDepartment, setSelectedDepartment] = useState<string | 'all'>(
     () => searchParams.get('department') || 'all'
   );
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(25);
+  const [totalCount, setTotalCount] = useState<number>(0);
+  const [totalPages, setTotalPages] = useState<number>(1);
+  const [availableSectors, setAvailableSectors] = useState<string[]>(() => cachedOrgSectors ?? []);
+  const [availableDepartments, setAvailableDepartments] = useState<string[]>(() => cachedOrgDepartments ?? []);
 
   // Modal & Mutation states
   const [statusModalUser, setStatusModalUser] = useState<ManagedUserDTO | null>(null);
@@ -50,13 +60,64 @@ export const UserManagementPage: React.FC = () => {
   const [permissionsModalUser, setPermissionsModalUser] = useState<ManagedUserDTO | null>(null);
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
 
-  // Load directory users from central API
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    if (cachedOrgSectors && cachedOrgDepartments) return;
+    let active = true;
+    Promise.allSettled([
+      apiClient<{ sectors?: Array<{ nameAr?: string; name?: string }> }>('/api/admin/organization/sectors'),
+      apiClient<{ departments?: Array<{ nameAr?: string; name?: string }> }>('/api/admin/organization/departments'),
+    ]).then(([secRes, deptRes]) => {
+      if (!active) return;
+      if (secRes.status === 'fulfilled') {
+        const secs = Array.from(
+          new Set((secRes.value.sectors || []).map((s) => (s.nameAr || s.name || '').trim()).filter(Boolean))
+        ).sort((a, b) => a.localeCompare(b, 'ar'));
+        cachedOrgSectors = secs;
+        setAvailableSectors(secs);
+      }
+      if (deptRes.status === 'fulfilled') {
+        const depts = Array.from(
+          new Set(
+            (deptRes.value.departments || [])
+              .map((d) => (d.nameAr || d.name || '').trim())
+              .filter((name) => name && name !== 'غير محدد')
+          )
+        ).sort((a, b) => a.localeCompare(b, 'ar'));
+        cachedOrgDepartments = depts;
+        setAvailableDepartments(depts);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Load paginated directory users from central API
   const fetchUsers = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
-      const data = await userManagementApi.getManagedUsers();
-      setUsers(data);
+      const res = await userManagementApi.getManagedUsersPage({
+        page,
+        pageSize,
+        query: debouncedSearch,
+        role: selectedRole,
+        status: selectedStatus,
+        sector: selectedSector,
+        department: selectedDepartment,
+        isTemporary: selectedTemporary,
+      });
+      setUsers(res.users);
+      setTotalCount(res.pagination.total);
+      setTotalPages(res.pagination.totalPages);
     } catch (err: unknown) {
       const message =
         err instanceof Error ? err.message : 'تعذر تحميل دليل المستخدمين من الخادم';
@@ -64,98 +125,11 @@ export const UserManagementPage: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [page, pageSize, debouncedSearch, selectedRole, selectedStatus, selectedSector, selectedDepartment, selectedTemporary]);
 
   useEffect(() => {
     fetchUsers();
   }, [fetchUsers]);
-
-  // Extract distinct sectors and departments for filter dropdowns
-  const availableSectors = useMemo(() => {
-    const secs = new Set<string>();
-    for (const u of users) {
-      const s = (u.sector || u.sectorNameAr || '').trim();
-      if (s) secs.add(s);
-    }
-    return Array.from(secs).sort((a, b) => a.localeCompare(b, 'ar'));
-  }, [users]);
-
-  const availableDepartments = useMemo(() => {
-    const depts = new Set<string>();
-    for (const u of users) {
-      if (u.department && u.department.trim()) {
-        depts.add(u.department.trim());
-      }
-    }
-    return Array.from(depts).sort((a, b) => a.localeCompare(b, 'ar'));
-  }, [users]);
-
-  // Live client-side filtering combined across search query and selectors
-  const filteredUsers = useMemo(() => {
-    let result = users;
-
-    // Role filter
-    if (selectedRole !== 'all') {
-      result = result.filter((u) => u.role === selectedRole);
-    }
-
-    // Status filter
-    if (selectedStatus !== 'all') {
-      result = result.filter((u) => u.status === selectedStatus);
-    }
-
-    // Sector filter
-    if (selectedSector === '__external__') {
-      result = result.filter((u) => u.registrationType === 'external_training');
-    } else if (selectedSector === '__unassigned__') {
-      result = result.filter(
-        (u) => u.registrationType !== 'external_training' && !(u.sector || u.sectorNameAr || '').trim()
-      );
-    } else if (selectedSector !== 'all') {
-      result = result.filter((u) => (u.sector || u.sectorNameAr || '') === selectedSector);
-    }
-
-    // Department filter
-    if (selectedDepartment === '__unassigned__') {
-      result = result.filter((u) => !(u.department || '').trim());
-    } else if (selectedDepartment !== 'all') {
-      result = result.filter((u) => u.department === selectedDepartment);
-    }
-
-    // Temporary contract filter
-    if (selectedTemporary === 'temporary') {
-      result = result.filter((u) => Boolean(u.isTemporary) && u.registrationType !== 'external_training');
-    } else if (selectedTemporary === 'permanent') {
-      result = result.filter((u) => !u.isTemporary);
-    }
-
-    // Free-text search
-    if (searchQuery.trim()) {
-      const q = searchQuery.trim().toLowerCase();
-      const canonicalQueryId = resolveCanonicalUserId(q).toLowerCase();
-
-      result = result.filter((u) => {
-        const matchesDirect =
-          (u.name || '').toLowerCase().includes(q) ||
-          (u.nameEn || '').toLowerCase().includes(q) ||
-          (u.username || '').toLowerCase().includes(q) ||
-          (u.employeeNumber || '').toLowerCase().includes(q) ||
-          (u.id || '').toLowerCase().includes(q) ||
-          (u.email || '').toLowerCase().includes(q) ||
-          (u.phone || '').includes(q) ||
-          (u.jobTitle || '').toLowerCase().includes(q) ||
-          (u.department || '').toLowerCase().includes(q) ||
-          (u.sector || u.sectorNameAr || '').toLowerCase().includes(q) ||
-          (u.legacyAliases && u.legacyAliases.some((a) => (a || '').toLowerCase().includes(q)));
-
-        const matchesCanonical = u.id.toLowerCase() === canonicalQueryId;
-
-        return matchesDirect || matchesCanonical;
-      });
-    }
-
-    return result;
-  }, [users, selectedRole, selectedStatus, selectedSector, selectedDepartment, selectedTemporary, searchQuery]);
 
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
@@ -167,11 +141,13 @@ export const UserManagementPage: React.FC = () => {
 
   const handleResetFilters = () => {
     setSearchQuery('');
+    setDebouncedSearch('');
     setSelectedRole('all');
     setSelectedStatus('all');
     setSelectedSector('all');
     setSelectedDepartment('all');
     setSelectedTemporary('all');
+    setPage(1);
   };
 
   const handleRoleChange = async (user: ManagedUserDTO, newRole: UserRole) => {
@@ -242,7 +218,7 @@ export const UserManagementPage: React.FC = () => {
               دليل المستخدمين الموحد
             </h1>
             <Badge variant="primary" size="sm" data-testid="user-count-badge">
-              {isLoading ? '...' : `${users.length} مستخدم`}
+              {isLoading ? '...' : `${totalCount.toLocaleString('en-US')} مستخدم`}
             </Badge>
           </div>
           <p className="text-xs sm:text-sm text-text-muted">
@@ -306,25 +282,46 @@ export const UserManagementPage: React.FC = () => {
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         selectedRole={selectedRole}
-        onRoleChange={setSelectedRole}
+        onRoleChange={(r) => {
+          setSelectedRole(r);
+          setPage(1);
+        }}
         selectedStatus={selectedStatus}
-        onStatusChange={setSelectedStatus}
+        onStatusChange={(s) => {
+          setSelectedStatus(s);
+          setPage(1);
+        }}
         selectedDepartment={selectedDepartment}
-        onDepartmentChange={setSelectedDepartment}
+        onDepartmentChange={(d) => {
+          setSelectedDepartment(d);
+          setPage(1);
+        }}
         availableDepartments={availableDepartments}
         selectedSector={selectedSector}
-        onSectorChange={setSelectedSector}
+        onSectorChange={(s) => {
+          setSelectedSector(s);
+          setPage(1);
+        }}
         availableSectors={availableSectors}
         selectedTemporary={selectedTemporary}
-        onTemporaryChange={setSelectedTemporary}
+        onTemporaryChange={(t) => {
+          setSelectedTemporary(t);
+          setPage(1);
+        }}
         onReset={handleResetFilters}
         hasActiveFilters={hasActiveFilters}
       />
 
       {/* Users Directory Table */}
+      {isLoading && users.length > 0 && (
+        <div className="px-4 py-1.5 rounded-xl bg-primary-light/40 border border-primary/20 text-xs font-semibold text-primary-dark flex items-center gap-2">
+          <span className="inline-block w-2 h-2 rounded-full bg-primary animate-ping" />
+          <span>جاري تحديث القائمة...</span>
+        </div>
+      )}
       <UserTable
-        users={filteredUsers}
-        isLoading={isLoading}
+        users={users}
+        isLoading={isLoading && users.length === 0}
         emptyStateMessage="لا توجد نتائج مطابقة لبحثك"
         onResetFilters={handleResetFilters}
         onRoleChange={handleRoleChange}
@@ -332,6 +329,48 @@ export const UserManagementPage: React.FC = () => {
         onManagePermissions={(u) => setPermissionsModalUser(u)}
         updatingUserId={updatingUserId}
       />
+
+      {/* Server-side Pagination Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 bg-surface rounded-xl border border-border text-xs">
+        <div className="text-text-muted">
+          إجمالي النتائج: <strong className="text-text-heading">{totalCount.toLocaleString('en-US')}</strong> مستخدم
+          {' '}— صفحة <strong>{page}</strong> من <strong>{totalPages}</strong>
+        </div>
+        <div className="flex items-center gap-2">
+          <label htmlFor="um-page-size" className="text-text-muted">صفوف/صفحة:</label>
+          <select
+            id="um-page-size"
+            value={pageSize}
+            onChange={(e) => {
+              setPageSize(Number(e.target.value));
+              setPage(1);
+            }}
+            className="px-2 py-1 rounded border border-border bg-bg text-xs"
+          >
+            <option value={25}>25</option>
+            <option value={50}>50</option>
+            <option value={100}>100</option>
+          </select>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={page <= 1 || isLoading}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+          >
+            السابق
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={page >= totalPages || isLoading}
+            onClick={() => setPage((p) => p + 1)}
+          >
+            التالي
+          </Button>
+        </div>
+      </div>
 
       {/* Suspend / Reactivate Status Modal */}
       <SuspendUserModal

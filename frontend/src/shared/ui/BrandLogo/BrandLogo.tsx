@@ -62,11 +62,17 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       />
       <div className="flex flex-col justify-center leading-tight">
         <span className={`font-bold text-primary-dark ${styles.title} tracking-tight`}>
-          {isTrainingVariant ? 'المنظومة التدريبية' : brandConfig.nameAr}
+          {isTrainingVariant
+            ? 'المنظومة التدريبية'
+            : variant === 'navbar'
+              ? 'البوابة الرقمية للتدريب والتأهيل'
+              : brandConfig.nameAr}
         </span>
-        {showSubtitle && variant !== 'compact' && variant !== 'navbar' && (
+        {showSubtitle && variant !== 'compact' && (
           <span className={`text-text-muted ${styles.subtitle} font-medium`}>
-            {brandConfig.subtitleAr}
+            {variant === 'navbar'
+              ? 'الشركة المصرية لإدارة وتشغيل المترو'
+              : brandConfig.subtitleAr}
           </span>
         )}
       </div>

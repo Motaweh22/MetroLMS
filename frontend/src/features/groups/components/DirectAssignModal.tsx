@@ -35,6 +35,7 @@ export const DirectAssignModal: React.FC<DirectAssignModalProps> = ({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [visibleCandidateCount, setVisibleCandidateCount] = useState(25);
 
   // Normalize existing member IDs for comparison
   const normalizedCurrentIds = useMemo(() => {
@@ -47,8 +48,10 @@ export const DirectAssignModal: React.FC<DirectAssignModalProps> = ({
       setSelectedIds(new Set());
       setSearchQuery('');
       setSubmitError(null);
+      setVisibleCandidateCount(25);
       return;
     }
+    setVisibleCandidateCount(25);
 
     const fetchCandidates = async () => {
       setLoading(true);
@@ -87,6 +90,20 @@ export const DirectAssignModal: React.FC<DirectAssignModalProps> = ({
         (c.id || '').toLowerCase().includes(q)
     );
   }, [eligibleCandidates, searchQuery]);
+
+  const visibleCandidates = useMemo(
+    () => filteredCandidates.slice(0, visibleCandidateCount),
+    [filteredCandidates, visibleCandidateCount]
+  );
+
+  const handleCandidatesScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 40) {
+      setVisibleCandidateCount((prev) =>
+        prev < filteredCandidates.length ? Math.min(prev + 25, filteredCandidates.length) : prev
+      );
+    }
+  };
 
   // Capacity calculation
   const maxCapacity = group.maxTrainees;
@@ -215,7 +232,10 @@ export const DirectAssignModal: React.FC<DirectAssignModalProps> = ({
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setVisibleCandidateCount(25);
+              }}
               placeholder="البحث بالاسم، الرقم الوظيفي، أو القسم..."
               className="w-full text-xs pr-8 pl-3 py-2 rounded-lg bg-surface border border-border text-text placeholder:text-text-muted/60 focus:outline-none focus:ring-2 focus:ring-primary/20"
               data-testid="trainee-search-input"
@@ -247,7 +267,10 @@ export const DirectAssignModal: React.FC<DirectAssignModalProps> = ({
         </div>
 
         {/* Candidate Trainees List */}
-        <div className="border border-border rounded-xl overflow-hidden max-h-80 overflow-y-auto">
+        <div
+          onScroll={handleCandidatesScroll}
+          className="border border-border rounded-xl max-h-80 overflow-y-auto overflow-x-hidden"
+        >
           {loading ? (
             <div className="flex flex-col items-center justify-center p-8 space-y-2">
               <Icon name="clock" size="md" className="animate-spin text-primary" />
@@ -264,49 +287,37 @@ export const DirectAssignModal: React.FC<DirectAssignModalProps> = ({
             </div>
           ) : (
             <div className="divide-y divide-border/60">
-              {filteredCandidates.map((trainee) => {
+              {visibleCandidates.map((trainee) => {
                 const isSelected = selectedIds.has(trainee.id);
                 return (
                   <label
                     key={trainee.id}
-                    className={`flex items-center justify-between p-3.5 hover:bg-neutral-light/50 cursor-pointer transition-colors ${
+                    className={`flex items-center justify-between gap-3 p-3.5 hover:bg-neutral-light/50 cursor-pointer transition-colors min-w-0 ${
                       isSelected ? 'bg-primary/5' : ''
                     }`}
                     data-testid={`candidate-row-${trainee.id}`}
                   >
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
                       <input
                         type="checkbox"
                         checked={isSelected}
                         onChange={() => handleToggleSelect(trainee.id)}
-                        className="w-4 h-4 text-primary rounded border-border focus:ring-primary/30 cursor-pointer"
+                        className="w-4 h-4 text-primary rounded border-border focus:ring-primary/30 cursor-pointer shrink-0"
                         data-testid={`candidate-checkbox-${trainee.id}`}
                       />
                       <div className="w-8 h-8 rounded-full bg-primary/10 text-primary font-bold text-xs flex items-center justify-center shrink-0">
                         {trainee.name.slice(0, 2)}
                       </div>
-                      <div>
-                        <div className="text-xs font-bold text-text flex items-center gap-2">
-                          <span>{trainee.name}</span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-bold text-text flex items-center gap-2 min-w-0">
+                          <span className="truncate">{trainee.name}</span>
                           <TemporaryBadge isTemporary={trainee.isTemporary} />
-                          <span className="text-[11px] font-mono text-primary font-normal">
+                          <span className="text-[11px] font-mono text-primary font-normal shrink-0">
                             {trainee.id}
                           </span>
                         </div>
-                        <div className="text-[11px] text-text-muted flex items-center gap-2 mt-0.5">
-                          <span>{trainee.email}</span>
-                          {trainee.jobTitle && (
-                            <>
-                              <span>•</span>
-                              <span>{trainee.jobTitle}</span>
-                            </>
-                          )}
-                          {trainee.department && (
-                            <>
-                              <span>•</span>
-                              <span>{trainee.department}</span>
-                            </>
-                          )}
+                        <div className="text-[11px] text-text-muted truncate mt-0.5">
+                          {[trainee.email, trainee.jobTitle, trainee.department].filter(Boolean).join(' • ')}
                         </div>
                       </div>
                     </div>
@@ -319,6 +330,11 @@ export const DirectAssignModal: React.FC<DirectAssignModalProps> = ({
                   </label>
                 );
               })}
+              {visibleCandidateCount < filteredCandidates.length && (
+                <div className="p-2.5 text-center text-[11px] text-text-muted bg-neutral-light/30">
+                  عرض {visibleCandidates.length} من أصل {filteredCandidates.length} — مرّر لأسفل لتحميل المزيد
+                </div>
+              )}
             </div>
           )}
         </div>

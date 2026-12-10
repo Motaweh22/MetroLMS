@@ -477,6 +477,10 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSuccess }) => {
               إنشاء حساب جديد
             </button>
           </div>
+
+          <div className="mt-5 pt-3.5 border-t border-border/60 text-center text-[11px] text-text-muted">
+            إعداد وتطوير الإدارة العامة لتخطيط وتطوير نظم المعلومات والتحول الرقمي
+          </div>
         </div>
       </div>
 

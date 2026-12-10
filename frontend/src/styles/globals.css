@@ -95,6 +95,28 @@ body {
   transform-origin: center center;
 }
 
+/* Metro-themed sleek scrollbar */
+.metro-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-primary-dark, #1A3A5C) var(--color-bg-alt, #f1f5f9);
+}
+.metro-scrollbar::-webkit-scrollbar {
+  height: 7px;
+  width: 7px;
+}
+.metro-scrollbar::-webkit-scrollbar-track {
+  background: var(--color-bg-alt, #f1f5f9);
+  border-radius: 9999px;
+}
+.metro-scrollbar::-webkit-scrollbar-thumb {
+  background: var(--color-primary-dark, #1A3A5C);
+  border-radius: 9999px;
+  border: 1px solid var(--color-bg-alt, #f1f5f9);
+}
+.metro-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #102a46;
+}
+
 /* Accessible Reduced-Motion Support (Exempts active loading spinners so application status remains perceptible) */
 @media (prefers-reduced-motion: reduce) {
   *:not(.animate-spin):not([class*="animate-spin"]):not(.loading-spinner-ring):not(.metro-spinner-outer):not(.metro-spinner-inner):not([class*="spinner"]) {

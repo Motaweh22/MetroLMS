@@ -51,7 +51,7 @@ describe('Increment 2: Application Shell & Responsive Layout Verification', () =
       );
 
       // Verify brand presence
-      expect(screen.getAllByText(/مترو القاهرة/i).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/البوابة الرقمية للتدريب والتأهيل/i).length).toBeGreaterThan(0);
 
       // Verify user persona chip
       expect(screen.getByText('م. أحمد ممدوح')).toBeInTheDocument();
@@ -199,7 +199,8 @@ describe('Increment 2: Application Shell & Responsive Layout Verification', () =
       );
 
       expect(screen.getByText('الشركة المصرية لإدارة وتشغيل المترو')).toBeInTheDocument();
-      expect(screen.getByText(/الإدارة العامة للتدريب وتنمية المهارات البشرية/i)).toBeInTheDocument();
+      expect(screen.getByText(/الإدارة العامة للتدريب/i)).toBeInTheDocument();
+      expect(screen.getByText(/الإدارة العامة لتخطيط وتطوير نظم المعلومات والتحول الرقمي/i)).toBeInTheDocument();
       // Prototype status badge is Developer-only per MFR-25 and must not appear without an authenticated Developer
       expect(screen.queryByTestId('footer-prototype-badge')).not.toBeInTheDocument();
       expect(screen.getByText(/جميع الحقوق محفوظة © 2026/i)).toBeInTheDocument();
