@@ -263,7 +263,11 @@ export const CoursePerformancePage: React.FC = () => {
           </div>
         ) : filteredTrainees.length === 0 ? (
           <div className="p-8 text-center bg-surface rounded-xl border border-border text-xs text-text-muted">
-            لا توجد نتائج مطابقة لبحثك "{searchQuery}".
+            {onlyLate && !searchQuery.trim()
+              ? 'لا يوجد متدربون متأخرون حالياً.'
+              : searchQuery.trim()
+                ? `لا توجد نتائج مطابقة لبحثك "${searchQuery}".`
+                : 'لا توجد نتائج مطابقة لخيارات التصفية الحالية.'}
           </div>
         ) : (
           <div className="bg-surface rounded-xl border border-border overflow-hidden shadow-xs">

@@ -188,6 +188,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const isUserPausedRef = useRef<boolean>(false);
   const isSeekingRef = useRef<boolean>(false);
   const internalReloadRef = useRef<boolean>(false);
+  const suppressInternalPauseUntilRef = useRef<number>(0);
   const eofDecodeRecoveryRef = useRef<boolean>(false);
   const pendingReplayActionRef = useRef<{ time: number; autoPlay: boolean } | null>(null);
   const pendingRecoveryResumeRef = useRef<{ time: number; autoPlay: boolean } | null>(null);
@@ -348,6 +349,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
       if (videoRef.current && prevUrl === nextUrl && typeof videoRef.current.load === 'function') {
         internalReloadRef.current = true;
+        suppressInternalPauseUntilRef.current = Date.now() + 500;
         try {
           videoRef.current.load();
         } finally {
@@ -429,6 +431,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
           updateRecoveryPhase('retrying_stream', 'جاري إعادة محاولة تحميل البث...');
           if (videoRef.current && typeof videoRef.current.load === 'function') {
             internalReloadRef.current = true;
+            suppressInternalPauseUntilRef.current = Date.now() + 500;
             try {
               videoRef.current.load();
             } finally {
@@ -820,7 +823,14 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             pendingRecoveryResumeRef.current = serverSwitchResumeRef.current;
             serverSwitchResumeRef.current = null;
           } else if (opts.preserveTime) {
-            const cur = videoRef.current?.currentTime ?? currentTimeRef.current ?? initialPositionRef.current;
+            const cur =
+              (videoRef.current?.currentSrc ? videoRef.current.currentTime : undefined) ??
+              currentTimeRef.current ??
+              initialPositionRef.current;
+            if (cur > furthestWatchedRef.current) {
+              furthestWatchedRef.current = cur;
+              setFurthestWatchedSecs((prev) => Math.max(prev, cur));
+            }
             const shouldPlay = Boolean(!isUserPausedRef.current && (wantsPlayingRef.current || cur > 0));
             if (cur > 0 || shouldPlay) {
               pendingRecoveryResumeRef.current = { time: cur, autoPlay: shouldPlay };
@@ -1012,7 +1022,12 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     furthestWatchedRef.current = Math.max(furthestWatchedRef.current, safeMax);
     setFurthestWatchedSecs((prev) => Math.max(prev, safeMax));
     // If initialPosition arrives asynchronously from backend before user starts playing, apply it
-    if (initialPosition > 0 && !hasStartedPlaybackRef.current) {
+    if (
+      initialPosition > 0 &&
+      !hasStartedPlaybackRef.current &&
+      serverSwitchResumeRef.current === null &&
+      pendingRecoveryResumeRef.current === null
+    ) {
       currentTimeRef.current = initialPosition;
       setCurrentTime(initialPosition);
       if (videoRef.current && videoRef.current.readyState >= 1) {
@@ -1251,47 +1266,59 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     }
 
     // Legitimate continuous playback expands furthestWatchedSecs
-    setFurthestWatchedSecs((prev) => {
-      const newFurthest = Math.max(prev, curr);
-      furthestWatchedRef.current = Math.max(furthestWatchedRef.current, newFurthest);
-      // Check 90% completion threshold (guard against MSE Infinity duration before endOfStream)
-      const rawVideoDur = videoRef.current?.duration ?? 0;
-      const totalDur =
-        Number.isFinite(rawVideoDur) && rawVideoDur > 0
-          ? rawVideoDur
-          : Number.isFinite(durationRef.current) && durationRef.current > 0
-            ? durationRef.current
-            : Number.isFinite(duration) && duration > 0
-              ? duration
-              : 0;
-      if (
-        totalDur > 0 &&
-        (newFurthest / totalDur > 0.9 || curr >= totalDur - 0.35) &&
-        !hasCompletedRef.current &&
-        itemId
-      ) {
-        hasCompletedRef.current = true;
-        const res = onComplete(itemId);
-        if (res && typeof (res as Promise<boolean>).then === 'function') {
-          (res as Promise<boolean>)
-            .then((ok) => {
-              if (ok === false) hasCompletedRef.current = false;
-            })
-            .catch(() => {
-              hasCompletedRef.current = false;
-            });
-        }
+    const newFurthest = Math.max(furthestWatchedRef.current, curr);
+    if (newFurthest > furthestWatchedRef.current) {
+      furthestWatchedRef.current = newFurthest;
+      setFurthestWatchedSecs(newFurthest);
+    }
+    // Check 90% completion threshold (guard against MSE Infinity duration before endOfStream)
+    const rawVideoDur = videoRef.current?.duration ?? 0;
+    const totalDur =
+      Number.isFinite(rawVideoDur) && rawVideoDur > 0
+        ? rawVideoDur
+        : Number.isFinite(durationRef.current) && durationRef.current > 0
+          ? durationRef.current
+          : Number.isFinite(duration) && duration > 0
+            ? duration
+            : 0;
+    if (
+      totalDur > 0 &&
+      (newFurthest / totalDur > 0.9 || curr >= totalDur - 0.35) &&
+      !hasCompletedRef.current &&
+      itemId
+    ) {
+      hasCompletedRef.current = true;
+      const res = onComplete(itemId);
+      if (res && typeof (res as Promise<boolean>).then === 'function') {
+        (res as Promise<boolean>)
+          .then((ok) => {
+            if (ok === false) hasCompletedRef.current = false;
+          })
+          .catch(() => {
+            hasCompletedRef.current = false;
+          });
       }
-      return newFurthest;
-    });
+    }
   };
 
   const handleSelectServer = useCallback(
     (nextServer: VideoServerId) => {
-      const savedTime =
-        videoRef.current?.currentTime ?? currentTimeRef.current ?? initialPositionRef.current;
+      const rawMediaTime =
+        videoRef.current && videoRef.current.currentSrc ? videoRef.current.currentTime : undefined;
+      const savedTime = Math.max(
+        0,
+        rawMediaTime ??
+          pendingRecoveryResumeRef.current?.time ??
+          serverSwitchResumeRef.current?.time ??
+          currentTimeRef.current ??
+          initialPositionRef.current
+      );
+      if (savedTime > furthestWatchedRef.current) {
+        furthestWatchedRef.current = savedTime;
+        setFurthestWatchedSecs((prev) => Math.max(prev, savedTime));
+      }
       const shouldAutoPlay = Boolean(
-        isPlaying || wantsPlayingRef.current || nextServer !== 'server1'
+        isPlaying || wantsPlayingRef.current || (!isUserPausedRef.current && nextServer !== 'server1')
       );
       serverSwitchResumeRef.current = {
         time: savedTime,
@@ -1301,6 +1328,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         wantsPlayingRef.current = true;
         isUserPausedRef.current = false;
       }
+      programmaticSeekRef.current = null;
 
       // Immediately purge previous server's engine, SourceBuffers, and <video> HTTP socket/cache
       if (activeServerEngineRef.current) {
@@ -1309,6 +1337,8 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       }
       if (videoRef.current) {
         internalReloadRef.current = true;
+        // Native pause() / removeAttribute('src') fires async 'pause' after finally{}; keep suppression window
+        suppressInternalPauseUntilRef.current = Date.now() + 600;
         try {
           videoRef.current.pause();
           videoRef.current.removeAttribute('src');
@@ -1374,21 +1404,26 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     const prog = programmaticSeekRef.current;
     const isProgrammatic =
       prog !== null &&
-      Date.now() - prog.timestamp <= 1000 &&
-      Math.abs(target - prog.time) < 0.5;
-    if (isProgrammatic) {
-      programmaticSeekRef.current = null;
-    }
+      Date.now() - prog.timestamp <= 5000 &&
+      Math.abs(target - prog.time) <= 2.0 &&
+      prog.time <= safeFurthest + 0.25;
 
     let effectiveTarget = target;
-    // Forward-seeking restriction applies only to active incomplete trainees (never completed/preview/review-only)
-    if (!canSeekFreelyRef.current && target > safeFurthest + 0.05) {
+    // Forward-seeking restriction applies ONLY to user seeks beyond furthestWatched,
+    // never to legitimate programmatic server-switch / recovery resume seeks.
+    if (isProgrammatic) {
+      if (target > furthestWatchedRef.current) {
+        furthestWatchedRef.current = target;
+      }
+      currentTimeRef.current = effectiveTarget;
+      setCurrentTime(effectiveTarget);
+    } else if (!canSeekFreelyRef.current && target > safeFurthest + 0.05) {
       effectiveTarget = safeFurthest;
       assignProgrammaticCurrentTime(videoRef.current, safeFurthest);
       currentTimeRef.current = safeFurthest;
       setCurrentTime(safeFurthest);
       triggerSeekingClamped();
-    } else if (!isProgrammatic) {
+    } else {
       currentTimeRef.current = effectiveTarget;
       setCurrentTime(effectiveTarget);
     }
@@ -1790,6 +1825,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             onSeeking={handleSeeking}
             onSeeked={() => {
               isSeekingRef.current = false;
+              programmaticSeekRef.current = null;
               setIsBuffering(false);
               lastMediaProgressTimeRef.current = videoRef.current?.currentTime ?? currentTimeRef.current;
               if (watchdogKindRef.current === 'playback') {
@@ -1898,6 +1934,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               hasStartedPlaybackRef.current = true;
               eofDecodeRecoveryRef.current = false;
               isUserPausedRef.current = false;
+              suppressInternalPauseUntilRef.current = 0;
               wantsPlayingRef.current = true;
               isSeekingRef.current = false;
               clearWatchdog();
@@ -1918,8 +1955,13 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
               }
               setIsPlaying(false);
               setIsBuffering(false);
+              const isSuppressedInternalPause =
+                internalReloadRef.current ||
+                Date.now() < suppressInternalPauseUntilRef.current ||
+                serverSwitchResumeRef.current !== null ||
+                !videoRef.current?.currentSrc;
               if (
-                !internalReloadRef.current &&
+                !isSuppressedInternalPause &&
                 (hasLoadedMetadataRef.current || hasStartedPlaybackRef.current) &&
                 recoveryPhaseRef.current !== 'retrying_stream' &&
                 recoveryPhaseRef.current !== 'retrying_blob'

@@ -115,9 +115,10 @@ export const UserManagementPage: React.FC = () => {
         department: selectedDepartment,
         isTemporary: selectedTemporary,
       });
-      setUsers(res.users);
-      setTotalCount(res.pagination.total);
-      setTotalPages(res.pagination.totalPages);
+      const safeUsers = Array.isArray(res) ? res : (res?.users ?? []);
+      setUsers(safeUsers);
+      setTotalCount(res?.pagination?.total ?? safeUsers.length);
+      setTotalPages(res?.pagination?.totalPages ?? 1);
     } catch (err: unknown) {
       const message =
         err instanceof Error ? err.message : 'تعذر تحميل دليل المستخدمين من الخادم';

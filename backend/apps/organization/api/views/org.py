@@ -39,9 +39,11 @@ from apps.organization.services.org_service import (
     delete_catalog_record,
     get_catalog_usage_map,
     get_configured_retirement_age,
+    get_retirement_recalculation_job,
     inspect_catalog_dependencies,
     link_department_job_title,
     resolve_catalog_dependencies,
+    start_retirement_age_recalculation_job,
     update_retirement_age_and_recalculate,
     upsert_department_track,
 )
@@ -665,6 +667,12 @@ class RetirementSettingsView(APIView):
                 status.HTTP_400_BAD_REQUEST,
             )
         try:
+            if bool(request.data.get("async")):
+                job = start_retirement_age_recalculation_job(
+                    retirement_age=retirement_age,
+                    actor=request.user,
+                )
+                return success_response(job, status.HTTP_202_ACCEPTED)
             result = update_retirement_age_and_recalculate(
                 retirement_age=retirement_age,
                 actor=request.user,
@@ -672,5 +680,20 @@ class RetirementSettingsView(APIView):
         except OrganizationValidationError as exc:
             return error_response("VALIDATION_ERROR", str(exc), status.HTTP_400_BAD_REQUEST)
         return success_response(result)
+
+
+class RetirementSettingsProgressView(APIView):
+    """GET /api/admin/organization/retirement-settings/progress?jobId=..."""
+
+    permission_classes = [IsAuthenticated, has_capability("permissions.configure_departments")]
+
+    def get(self, request: Request):
+        job_id = str(request.query_params.get("jobId") or "").strip()
+        if not job_id:
+            return error_response("VALIDATION_ERROR", "معرّف المهمة مطلوب.", status.HTTP_400_BAD_REQUEST)
+        job = get_retirement_recalculation_job(job_id)
+        if job is None:
+            return error_response("NOT_FOUND", "المهمة غير موجودة أو انتهت.", status.HTTP_404_NOT_FOUND)
+        return success_response(job)
 
 

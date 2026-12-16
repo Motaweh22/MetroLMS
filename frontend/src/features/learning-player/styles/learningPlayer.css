@@ -645,12 +645,6 @@
   }
 }
 
-@media (max-width: 1024px) {
-  .curriculum-sidebar-container {
-    max-height: none;
-  }
-}
-
 /* -------------------------------------------------------------
    Curriculum Sidebar Styles
 ------------------------------------------------------------- */
@@ -665,6 +659,12 @@
   box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.4);
 }
 
+@media (max-width: 1024px) {
+  .curriculum-sidebar-container {
+    max-height: none;
+  }
+}
+
 .curriculum-sidebar-header {
   padding: 1rem 1.25rem;
   background: #0F172A;
@@ -672,6 +672,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-shrink: 0;
 }
 
 .curriculum-sidebar-header h2 {
@@ -683,17 +684,31 @@
 
 .curriculum-chapters-list {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 0.5rem;
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+}
+
+.curriculum-chapters-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.curriculum-chapters-list::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 999px;
 }
 
 .curriculum-chapter-item {
   border-radius: var(--radius-md, 8px);
   background: rgba(30, 41, 59, 0.5);
   overflow: hidden;
+  flex-shrink: 0;
 }
 
 .chapter-accordion-header {
@@ -770,6 +785,7 @@
   align-items: center;
   gap: 0.5rem;
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

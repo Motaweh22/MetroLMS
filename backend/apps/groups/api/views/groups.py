@@ -2259,6 +2259,9 @@ class AdminGroupNotifyTraineesView(APIView):
                     user_id=uid,
                     title=title,
                     body=body,
+                    notif_type="group_updated",
+                    target_url=f"/my-groups/{group.id}",
+                    metadata_json={"groupId": str(group.id), "groupName": group.name},
                     is_read=False,
                     created_at=now,
                 )

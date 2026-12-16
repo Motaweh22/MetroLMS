@@ -1,7 +1,11 @@
 """Organization & HR domain services (OR-DB-04, D-OWNER-REV-10, D-OWNER-REV-17)."""
 from __future__ import annotations
 
-from django.db import IntegrityError, transaction
+import logging
+import threading
+import uuid
+
+from django.db import IntegrityError, connections, transaction
 from django.db.models import Count, Q
 from django.utils import timezone
 
@@ -812,9 +816,8 @@ def compute_expected_retirement_date(
         return date(target_year, base_dob.month, 28)
 
 
-@transaction.atomic
 def update_retirement_age_and_recalculate(*, retirement_age: int, actor: User) -> dict:
-    """Update official retirement age and atomically recalculate expected_retirement_date for all users."""
+    """Update official retirement age and recalculate expected_retirement_date in small batches."""
     from apps.governance.services.governance_service import record_audit_log
     from apps.organization.models import OrganizationPolicySettings
 
@@ -846,7 +849,12 @@ def update_retirement_age_and_recalculate(*, retirement_age: int, actor: User) -
             u.expected_retirement_date = new_date
             to_update.append(u)
     if to_update:
-        User.objects.bulk_update(to_update, ["expected_retirement_date"])
+        for i in range(0, len(to_update), 100):
+            User.objects.bulk_update(
+                to_update[i : i + 100],
+                ["expected_retirement_date"],
+                batch_size=100,
+            )
 
     record_audit_log(
         action="organization.retirement_age_updated",
@@ -868,4 +876,139 @@ def update_retirement_age_and_recalculate(*, retirement_age: int, actor: User) -
         "totalUsersCount": len(all_users),
         "updatedAt": settings_row.updated_at.isoformat() if settings_row.updated_at else None,
     }
+
+
+_RETIREMENT_JOBS_LOCK = threading.Lock()
+_RETIREMENT_JOBS: dict[str, dict] = {}
+_RETIREMENT_LOGGER = logging.getLogger(__name__)
+
+
+def get_retirement_recalculation_job(job_id: str) -> dict | None:
+    """Return a snapshot of a background retirement-age recalculation job."""
+    with _RETIREMENT_JOBS_LOCK:
+        job = _RETIREMENT_JOBS.get(job_id)
+        return dict(job) if job is not None else None
+
+
+def start_retirement_age_recalculation_job(*, retirement_age: int, actor: User) -> dict:
+    """Start a background chunked job to recalculate expected_retirement_date with live progress."""
+    from apps.governance.services.governance_service import record_audit_log
+    from apps.organization.models import OrganizationPolicySettings
+
+    if not (MIN_RETIREMENT_AGE <= retirement_age <= MAX_RETIREMENT_AGE):
+        raise OrganizationValidationError(
+            f"سن التقاعد يجب أن يكون بين {MIN_RETIREMENT_AGE} و {MAX_RETIREMENT_AGE} سنة."
+        )
+
+    old_age = get_configured_retirement_age()
+    settings_row, _ = OrganizationPolicySettings.objects.update_or_create(
+        pk=1,
+        defaults={
+            "retirement_age": retirement_age,
+            "updated_by": str(actor.id),
+        },
+    )
+
+    all_users = list(
+        User.objects.all().only("id", "national_id", "date_of_birth", "expected_retirement_date")
+    )
+    to_update: list[User] = []
+    for u in all_users:
+        new_date = compute_expected_retirement_date(
+            national_id=u.national_id,
+            date_of_birth=u.date_of_birth,
+            retirement_age=retirement_age,
+        )
+        if u.expected_retirement_date != new_date:
+            u.expected_retirement_date = new_date
+            to_update.append(u)
+
+    total = len(to_update)
+    total_users = len(all_users)
+    job_id = uuid.uuid4().hex
+    updated_at_iso = settings_row.updated_at.isoformat() if settings_row.updated_at else None
+
+    job_state = {
+        "jobId": job_id,
+        "status": "running" if total > 0 else "completed",
+        "processed": 0,
+        "total": total,
+        "percent": 0 if total > 0 else 100,
+        "retirementAge": int(settings_row.retirement_age),
+        "previousRetirementAge": old_age,
+        "updatedUsersCount": total,
+        "totalUsersCount": total_users,
+        "updatedAt": updated_at_iso,
+        "error": None,
+    }
+    with _RETIREMENT_JOBS_LOCK:
+        if len(_RETIREMENT_JOBS) >= 20:
+            oldest_key = next(iter(_RETIREMENT_JOBS))
+            _RETIREMENT_JOBS.pop(oldest_key, None)
+        _RETIREMENT_JOBS[job_id] = job_state
+
+    if total == 0:
+        record_audit_log(
+            action="organization.retirement_age_updated",
+            actor=actor,
+            target_entity_type="OrganizationPolicySettings",
+            target_entity_id="1",
+            details_snapshot={
+                "previousRetirementAge": old_age,
+                "retirementAge": retirement_age,
+                "updatedUsersCount": 0,
+                "totalUsersCount": total_users,
+            },
+        )
+        return dict(job_state)
+
+    actor_id = actor.id
+
+    def _worker() -> None:
+        try:
+            batch_size = 100
+            for i in range(0, total, batch_size):
+                chunk = to_update[i : i + batch_size]
+                User.objects.bulk_update(chunk, ["expected_retirement_date"], batch_size=batch_size)
+                done = min(i + len(chunk), total)
+                pct = int(round((done / total) * 100))
+                with _RETIREMENT_JOBS_LOCK:
+                    st = _RETIREMENT_JOBS.get(job_id)
+                    if st is not None:
+                        st["processed"] = done
+                        st["percent"] = pct
+
+            worker_actor = User.objects.filter(pk=actor_id).first()
+            if worker_actor is not None:
+                record_audit_log(
+                    action="organization.retirement_age_updated",
+                    actor=worker_actor,
+                    target_entity_type="OrganizationPolicySettings",
+                    target_entity_id="1",
+                    details_snapshot={
+                        "previousRetirementAge": old_age,
+                        "retirementAge": retirement_age,
+                        "updatedUsersCount": total,
+                        "totalUsersCount": total_users,
+                    },
+                )
+            with _RETIREMENT_JOBS_LOCK:
+                st = _RETIREMENT_JOBS.get(job_id)
+                if st is not None:
+                    st["processed"] = total
+                    st["percent"] = 100
+                    st["status"] = "completed"
+        except Exception as exc:
+            _RETIREMENT_LOGGER.exception("Retirement age background recalculation failed for job %s", job_id)
+            with _RETIREMENT_JOBS_LOCK:
+                st = _RETIREMENT_JOBS.get(job_id)
+                if st is not None:
+                    st["status"] = "failed"
+                    st["error"] = str(exc)
+        finally:
+            connections.close_all()
+
+    t = threading.Thread(target=_worker, name=f"retire-recalc-{job_id[:8]}", daemon=True)
+    t.start()
+    return dict(job_state)
 

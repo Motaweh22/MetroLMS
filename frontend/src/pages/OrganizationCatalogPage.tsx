@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { apiClient, ApiError } from '@/core/api/apiClient';
 import { Card } from '@/shared/ui/Card';
@@ -7,6 +7,7 @@ import { Alert } from '@/shared/ui/Alert';
 import { Icon } from '@/shared/ui/Icon';
 import { Badge } from '@/shared/ui/Badge';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
+import { Modal } from '@/shared/ui/Modal';
 import { StyledSelect } from '@/shared/ui/StyledSelect';
 import { useToast } from '@/shared/ui/Toast';
 import {
@@ -43,6 +44,7 @@ interface TabConfig {
   key: CatalogTabKey;
   label: string;
   singularLabel: string;
+  isFeminine?: boolean;
   responseKey: 'sectors' | 'departments' | 'jobTitles' | 'leadershipTitles' | 'metroLines';
   endpoint: string;
   placeholderAr: string;
@@ -63,6 +65,7 @@ const TABS: TabConfig[] = [
     key: 'departments',
     label: 'الإدارات',
     singularLabel: 'إدارة',
+    isFeminine: true,
     responseKey: 'departments',
     endpoint: '/api/admin/organization/departments',
     placeholderAr: 'مثال: إدارة التشغيل والصيانة',
@@ -81,6 +84,7 @@ const TABS: TabConfig[] = [
     key: 'leadership-titles',
     label: 'الصفات القيادية / الإشرافية',
     singularLabel: 'صفة قيادية',
+    isFeminine: true,
     responseKey: 'leadershipTitles',
     endpoint: '/api/admin/organization/leadership-titles',
     placeholderAr: 'مثال: مدير عام',
@@ -124,6 +128,24 @@ export const OrganizationCatalogPage: React.FC = () => {
   const [retirementAgeInput, setRetirementAgeInput] = useState<string>('60');
   const [totalUsersForRetirement, setTotalUsersForRetirement] = useState<number>(0);
   const [isUpdatingRetirementAge, setIsUpdatingRetirementAge] = useState<boolean>(false);
+  const [retirementProgress, setRetirementProgress] = useState<{
+    isOpen: boolean;
+    status: 'running' | 'completed' | 'failed';
+    processed: number;
+    total: number;
+    percent: number;
+    retirementAge: number;
+    error: string | null;
+  } | null>(null);
+  const retirementPollRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (retirementPollRef.current !== null) {
+        window.clearInterval(retirementPollRef.current);
+      }
+    };
+  }, []);
 
   const fetchRetirementSettings = useCallback(async () => {
     try {
@@ -153,26 +175,137 @@ export const OrganizationCatalogPage: React.FC = () => {
       toast.error('يرجى إدخال سن تقاعد صحيح بين 50 و 75 سنة.');
       return;
     }
+    if (retirementPollRef.current !== null) {
+      window.clearInterval(retirementPollRef.current);
+      retirementPollRef.current = null;
+    }
     setIsUpdatingRetirementAge(true);
+    setRetirementProgress({
+      isOpen: true,
+      status: 'running',
+      processed: 0,
+      total: totalUsersForRetirement,
+      percent: 0,
+      retirementAge: parsed,
+      error: null,
+    });
     try {
       const res = await apiClient<{
+        jobId?: string;
+        status?: 'running' | 'completed' | 'failed';
+        processed?: number;
+        total?: number;
+        percent?: number;
         retirementAge: number;
         updatedUsersCount: number;
         totalUsersCount: number;
+        error?: string | null;
       }>('/api/admin/organization/retirement-settings', {
         method: 'PUT',
-        body: JSON.stringify({ retirementAge: parsed }),
+        body: JSON.stringify({ retirementAge: parsed, async: true }),
       });
-      setSavedRetirementAge(res.retirementAge);
-      setRetirementAgeInput(String(res.retirementAge));
-      setTotalUsersForRetirement(res.totalUsersCount);
-      toast.success(
-        `تم تحديث سن التقاعد الرسمي إلى ${res.retirementAge} سنة وإعادة حساب تواريخ التقاعد لـ ${res.updatedUsersCount} موظف بنجاح.`
-      );
+
+      const finishSuccess = (finalAge: number, finalUpdated: number, finalTotalUsers: number) => {
+        setSavedRetirementAge(finalAge);
+        setRetirementAgeInput(String(finalAge));
+        setTotalUsersForRetirement(finalTotalUsers);
+        setIsUpdatingRetirementAge(false);
+        setRetirementProgress({
+          isOpen: true,
+          status: 'completed',
+          processed: finalUpdated,
+          total: finalUpdated,
+          percent: 100,
+          retirementAge: finalAge,
+          error: null,
+        });
+        toast.success(
+          `تم تحديث سن التقاعد الرسمي إلى ${finalAge} سنة وإعادة حساب تواريخ التقاعد لـ ${finalUpdated} موظف بنجاح.`
+        );
+      };
+
+      if (!res.jobId || res.status === 'completed') {
+        finishSuccess(res.retirementAge, res.updatedUsersCount ?? res.total ?? 0, res.totalUsersCount);
+        return;
+      }
+
+      const jobId = res.jobId;
+      setRetirementProgress({
+        isOpen: true,
+        status: 'running',
+        processed: res.processed ?? 0,
+        total: res.total ?? res.totalUsersCount,
+        percent: res.percent ?? 0,
+        retirementAge: res.retirementAge,
+        error: null,
+      });
+
+      retirementPollRef.current = window.setInterval(async () => {
+        try {
+          const p = await apiClient<{
+            status: 'running' | 'completed' | 'failed';
+            processed: number;
+            total: number;
+            percent: number;
+            retirementAge: number;
+            updatedUsersCount: number;
+            totalUsersCount: number;
+            error?: string | null;
+          }>(`/api/admin/organization/retirement-settings/progress?jobId=${encodeURIComponent(jobId)}`);
+
+          if (p.status === 'completed') {
+            if (retirementPollRef.current !== null) {
+              window.clearInterval(retirementPollRef.current);
+              retirementPollRef.current = null;
+            }
+            finishSuccess(p.retirementAge, p.updatedUsersCount, p.totalUsersCount);
+          } else if (p.status === 'failed') {
+            if (retirementPollRef.current !== null) {
+              window.clearInterval(retirementPollRef.current);
+              retirementPollRef.current = null;
+            }
+            setIsUpdatingRetirementAge(false);
+            setRetirementProgress({
+              isOpen: true,
+              status: 'failed',
+              processed: p.processed,
+              total: p.total,
+              percent: p.percent,
+              retirementAge: p.retirementAge,
+              error: p.error || 'تعذر إكمال تحديث تواريخ التقاعد.',
+            });
+            toast.error(p.error || 'تعذر إكمال تحديث تواريخ التقاعد.');
+          } else {
+            setRetirementProgress({
+              isOpen: true,
+              status: 'running',
+              processed: p.processed,
+              total: p.total,
+              percent: p.percent,
+              retirementAge: p.retirementAge,
+              error: null,
+            });
+          }
+        } catch (pollErr) {
+          if (retirementPollRef.current !== null) {
+            window.clearInterval(retirementPollRef.current);
+            retirementPollRef.current = null;
+          }
+          setIsUpdatingRetirementAge(false);
+          const msg = pollErr instanceof Error ? pollErr.message : 'تعذر متابعة حالة التحديث.';
+          setRetirementProgress((prev) =>
+            prev ? { ...prev, status: 'failed', error: msg } : null
+          );
+          toast.error(msg);
+        }
+      }, 250);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'تعذر تحديث سن التقاعد.');
-    } finally {
       setIsUpdatingRetirementAge(false);
+      const msg = err instanceof Error ? err.message : 'تعذر تحديث سن التقاعد.';
+      setRetirementProgress((prev) =>
+        prev ? { ...prev, status: 'failed', error: msg } : null
+      );
+      toast.error(msg);
     }
   };
   const [editNameAr, setEditNameAr] = useState('');
@@ -609,7 +742,7 @@ export const OrganizationCatalogPage: React.FC = () => {
       {/* Add New Item Form */}
       <Card className="p-5 space-y-4">
         <h2 className="text-sm font-bold text-text-heading">
-          إضافة {currentTab.singularLabel} جديد
+          إضافة {currentTab.singularLabel} {currentTab.isFeminine ? 'جديدة' : 'جديد'}
         </h2>
         <form onSubmit={handleAdd} className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
           <div className={`${currentTab.key === 'job-titles' ? 'sm:col-span-4' : 'sm:col-span-5'} flex flex-col gap-1.5`}>
@@ -1081,6 +1214,75 @@ export const OrganizationCatalogPage: React.FC = () => {
           await fetchItems();
         }}
       />
+
+      <Modal
+        isOpen={Boolean(retirementProgress?.isOpen)}
+        onClose={() => {
+          if (retirementProgress?.status !== 'running') {
+            setRetirementProgress(null);
+          }
+        }}
+        title="تحديث تواريخ التقاعد للموظفين"
+        size="sm"
+        dataTestId="retirement-progress-modal"
+      >
+        {retirementProgress && (
+          <div className="space-y-4" dir="rtl">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-text-heading">
+                {retirementProgress.status === 'running'
+                  ? `جاري تحديث سن التقاعد إلى ${retirementProgress.retirementAge} سنة...`
+                  : retirementProgress.status === 'completed'
+                    ? `اكتمل التحديث إلى ${retirementProgress.retirementAge} سنة بنجاح`
+                    : 'تعذر إكمال التحديث'}
+              </span>
+              <span className="font-bold text-primary-dark tabular-nums">
+                {retirementProgress.percent}%
+              </span>
+            </div>
+
+            <div className="w-full h-3 rounded-full bg-neutral-light overflow-hidden border border-border">
+              <div
+                className={`h-full transition-all duration-200 ease-out rounded-full ${
+                  retirementProgress.status === 'completed'
+                    ? 'bg-emerald-600'
+                    : retirementProgress.status === 'failed'
+                      ? 'bg-danger'
+                      : 'bg-primary-dark'
+                }`}
+                style={{ width: `${Math.min(100, Math.max(0, retirementProgress.percent))}%` }}
+              />
+            </div>
+
+            <div className="flex items-center justify-between text-xs text-text-muted bg-bg rounded-xl px-3.5 py-2.5 border border-border tabular-nums">
+              <span>الصفوف المحدّثة حالياً:</span>
+              <span className="font-bold text-text-heading">
+                {retirementProgress.processed.toLocaleString('en-US')} /{' '}
+                {retirementProgress.total.toLocaleString('en-US')} صف
+              </span>
+            </div>
+
+            {retirementProgress.error && (
+              <Alert variant="danger" title="خطأ أثناء التحديث">
+                {retirementProgress.error}
+              </Alert>
+            )}
+
+            <div className="flex justify-end pt-1">
+              <Button
+                type="button"
+                variant={retirementProgress.status === 'completed' ? 'primary' : 'outline'}
+                size="sm"
+                disabled={retirementProgress.status === 'running'}
+                onClick={() => setRetirementProgress(null)}
+                data-testid="retirement-progress-close-btn"
+              >
+                {retirementProgress.status === 'running' ? 'يرجى الانتظار...' : 'إغلاق'}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };

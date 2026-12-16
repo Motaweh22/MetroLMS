@@ -346,6 +346,48 @@ describe('Increment 6: Learning Player & Progress Tracking Verification', () => 
       expect(screen.queryByText(/لا يمكن التقديم للأمام/i)).not.toBeInTheDocument();
     });
 
+    it('resumes seamlessly without triggering forward-seek warning or pausing when switching servers mid-playback', async () => {
+      const onComplete = vi.fn();
+      render(
+        <VideoPlayer
+          title="محاضرة السلامة"
+          src="/mock-video.mp4"
+          initialPosition={0}
+          furthestWatched={45}
+          isCompleted={false}
+          onComplete={onComplete}
+        />
+      );
+
+      const video = document.querySelector('video')!;
+      Object.defineProperty(video, 'duration', { value: 120, configurable: true });
+      Object.defineProperty(video, 'currentSrc', { value: '/mock-video.mp4', configurable: true });
+      const playSpy = vi.spyOn(video, 'play').mockResolvedValue(undefined);
+      fireEvent.loadedMetadata(video);
+
+      video.currentTime = 45;
+      fireEvent.playing(video);
+      fireEvent.timeUpdate(video);
+      playSpy.mockClear();
+
+      // Switch to server 2 (then back to server 1 to complete loadedMetadata synchronously)
+      fireEvent.click(screen.getByTestId('video-server-btn-server2'));
+      // Simulate browser firing asynchronous pause event after removeAttribute('src')
+      fireEvent.pause(video);
+
+      fireEvent.click(screen.getByTestId('video-server-btn-server1'));
+      fireEvent.loadedMetadata(video);
+
+      // Simulate browser/MSE keyframe snap slightly ahead (+0.3s) during programmatic resume seek
+      video.currentTime = 45.3;
+      fireEvent.seeking(video);
+      fireEvent.seeked(video);
+
+      expect(screen.queryByText(/لا يمكن التقديم للأمام/i)).not.toBeInTheDocument();
+      expect(video.currentTime).toBeCloseTo(45.3, 1);
+      expect(playSpy).toHaveBeenCalled();
+    });
+
     it('allows unrestricted forward and backward seeking when video is completed', () => {
       const onComplete = vi.fn();
       render(

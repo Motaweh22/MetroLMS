@@ -101,9 +101,22 @@ export const ApprovalsPage: React.FC = () => {
     }
   }, [authLoading, loadData]);
 
+  const isDeveloper = user?.role === 'developer' && !previewRole;
+
+  const isVisibleApprovalItem = useCallback(
+    (item: { id?: string | number; title?: string }) => {
+      if (isDeveloper) return true;
+      const idUpper = String(item.id ?? '').trim().toUpperCase();
+      const titleStr = String(item.title ?? '');
+      return idUpper !== 'CRS_TEST_LAB' && !titleStr.includes('معمل تجربة المحتوى — للاختبار فقط');
+    },
+    [isDeveloper]
+  );
+
   // Admin filtered items
   const filteredAdminQueue = useMemo(() => {
     return adminQueue.filter((item) => {
+      if (!isVisibleApprovalItem(item)) return false;
       if (adminFilter === 'new' && item.submissionType !== 'new') return false;
       if (adminFilter === 'update' && item.submissionType !== 'update') return false;
 
@@ -116,12 +129,13 @@ export const ApprovalsPage: React.FC = () => {
       }
       return true;
     });
-  }, [adminQueue, adminFilter, searchQuery]);
+  }, [adminQueue, adminFilter, searchQuery, isVisibleApprovalItem]);
 
   // Lecturer filtered items
   const filteredLecturerSubmissions = useMemo(() => {
     if (!lecturerData) return [];
     return lecturerData.items.filter((item) => {
+      if (!isVisibleApprovalItem(item)) return false;
       if (lecturerTab === 'pending' && item.reviewState !== 'pending') return false;
       if (lecturerTab === 'needs_revision' && item.reviewState !== 'needs_revision') return false;
       if (lecturerTab === 'approved' && item.reviewState !== 'approved') return false;
@@ -134,7 +148,7 @@ export const ApprovalsPage: React.FC = () => {
       }
       return true;
     });
-  }, [lecturerData, lecturerTab, searchQuery]);
+  }, [lecturerData, lecturerTab, searchQuery, isVisibleApprovalItem]);
 
   // Loading state
   if (authLoading || (loading && !error && (adminQueue.length === 0 && !lecturerData))) {

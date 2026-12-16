@@ -297,6 +297,10 @@
   box-sizing: border-box;
 }
 
+.input-wrapper input#password {
+  padding-left: 48px;
+}
+
 .input-wrapper input:focus {
   border-color: #5BBFDE;
   background: #FFFFFF;

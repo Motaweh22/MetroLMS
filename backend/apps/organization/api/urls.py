@@ -16,6 +16,7 @@ from apps.organization.api.views.org import (
     MetroLineDetailView,
     MetroLineListView,
     MilitaryStatusListView,
+    RetirementSettingsProgressView,
     RetirementSettingsView,
     SectorDetailView,
     SectorListView,
@@ -47,6 +48,11 @@ urlpatterns = [
     path("admin/organization/marital-statuses", MaritalStatusListView.as_view(), name="org-marital-statuses"),
     path("admin/organization/military-statuses", MilitaryStatusListView.as_view(), name="org-military-statuses"),
     path("admin/organization/retirement-settings", RetirementSettingsView.as_view(), name="org-retirement-settings"),
+    path(
+        "admin/organization/retirement-settings/progress",
+        RetirementSettingsProgressView.as_view(),
+        name="org-retirement-settings-progress",
+    ),
     path(
         "admin/organization/<str:catalog>/<int:item_id>/dependencies",
         CatalogDependenciesView.as_view(),

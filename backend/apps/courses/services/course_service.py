@@ -701,7 +701,16 @@ def _notify_eligible_trainees_on_publish(course: Course) -> int:
         )
     now = timezone.now()
     to_create = [
-        NotificationItem(user=u, title=title, body=body, is_read=False, created_at=now)
+        NotificationItem(
+            user=u,
+            title=title,
+            body=body,
+            notif_type="new_course_suggested",
+            target_url=f"/courses/{course.id}",
+            metadata_json={"courseId": str(course.id), "courseTitle": course.title},
+            is_read=False,
+            created_at=now,
+        )
         for u in recipients
         if u.id not in existing_user_ids
     ]

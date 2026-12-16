@@ -453,6 +453,10 @@ export const NotificationsPage: React.FC = () => {
       return `/courses/${encodeURIComponent(notif.courseId)}`;
     }
 
+    if (notif.type === 'new_course_suggested') {
+      return '/courses';
+    }
+
     if (notif.type === 'new_registration_request' && isAdminRole) {
       return '/approvals';
     }

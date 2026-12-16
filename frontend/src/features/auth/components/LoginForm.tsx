@@ -214,7 +214,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSuccess }) => {
         <div className="login-form-pane">
           <div className="login-form-header">
             <h2 className="login-form-heading">تسجيل الدخول</h2>
-            <p className="login-form-subheading">أدخل اسم المستخدم أو البريد الإلكتروني للمتابعة</p>
+            <p className="login-form-subheading">أدخل رقم الموبايل وكلمة المرور للمتابعة</p>
           </div>
 
           {/* Error Message Box matching legacy .login-error */}
@@ -343,6 +343,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSuccess }) => {
                   type={showPassword ? 'text' : 'password'}
                   id="password"
                   name="password"
+                  dir="ltr"
                   placeholder="أدخل كلمة المرور"
                   required
                   autoComplete="current-password"
