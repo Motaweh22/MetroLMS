@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { apiClient } from '@/core/api/apiClient';
 import { useAuth } from '../hooks/useAuth';
 import { DemoAccountPicker, type RoleTestCardAccount } from './DemoAccountPicker';
 import { Modal } from '@/shared/ui/Modal';
@@ -37,7 +38,7 @@ export interface LoginFormProps {
   onSuccess?: () => void;
 }
 
-const showRoleTestCards =
+const DEFAULT_SHOW_ROLE_TEST_CARDS =
   !import.meta.env.PROD || import.meta.env.VITE_SHOW_TEST_CARDS === 'true';
 
 function normalizeEgyptPhone(raw: string): string {
@@ -69,6 +70,7 @@ function formatArabicRemainingWait(totalSeconds: number): string {
 export const LoginForm: React.FC<LoginFormProps> = ({ onSuccess }) => {
   const { login, error, clearError, logoutStatus, retryLogout } = useAuth();
 
+  const [showRoleTestCards, setShowRoleTestCards] = useState<boolean>(DEFAULT_SHOW_ROLE_TEST_CARDS);
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -80,6 +82,23 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSuccess }) => {
   const [fieldErrors, setFieldErrors] = useState<{ phone?: string; password?: string }>({});
   const [showForgotModal, setShowForgotModal] = useState(false);
   const [showSignupModal, setShowSignupModal] = useState(false);
+
+  useEffect(() => {
+    if (DEFAULT_SHOW_ROLE_TEST_CARDS) return;
+    let active = true;
+    apiClient<{ showTestCards?: boolean }>('/api/public/runtime-config')
+      .then((res) => {
+        if (active && typeof res?.showTestCards === 'boolean') {
+          setShowRoleTestCards(res.showTestCards);
+        }
+      })
+      .catch(() => {
+        // Keep default (false) if runtime config endpoint is unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const isRateLimited = rateLimitSeconds > 0;
 
