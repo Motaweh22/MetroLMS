@@ -127,14 +127,6 @@ MEDIA_ROOT = Path(os.environ.get("METROLMS_MEDIA_ROOT", r"D:\MetroLMSMedia"))
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
-# Runtime toggle for temporary role quick-login cards on /login (False by default in production)
-METROLMS_SHOW_TEST_CARDS = os.environ.get("METROLMS_SHOW_TEST_CARDS", "False").strip().lower() in (
-    "1",
-    "true",
-    "yes",
-    "on",
-)
-
 AUTHENTICATION_BACKENDS = [
     "apps.identity.services.auth_backend.PhoneE164Backend",
 ]
