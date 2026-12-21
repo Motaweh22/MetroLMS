@@ -45,10 +45,20 @@ export const EGYPT_LOCAL_MOBILE_RE = /^01[0125][0-9]{8}$/;
 
 /**
  * Sanitize an Egyptian mobile input strictly to local 11-digit format (01XXXXXXXXX).
- * Also converts pasted +201XXXXXXXXX / 201XXXXXXXXX values into 01XXXXXXXXX cleanly.
+ * Also converts pasted +201XXXXXXXXX / 201XXXXXXXXX / 00201XXXXXXXXX / +20 01XXXXXXXXX values
+ * into 01XXXXXXXXX cleanly.
  */
 export function sanitizeEgyptMobile11(raw: string): string {
   const digits = toAsciiDigits(raw).replace(/\D+/g, '');
+  if (/^002001[0125][0-9]{8}$/.test(digits)) {
+    return digits.slice(4, 15);
+  }
+  if (/^00201[0125][0-9]{8}$/.test(digits)) {
+    return digits.slice(3, 14);
+  }
+  if (/^2001[0125][0-9]{8}$/.test(digits)) {
+    return digits.slice(2, 13);
+  }
   if (/^201[0125][0-9]{8}$/.test(digits)) {
     return digits.slice(1, 12);
   }

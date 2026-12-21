@@ -30,16 +30,18 @@ from apps.organization.models import (
     UserJobTitle,
     UserOrganizationalDepartment,
 )
+from apps.organization.services.org_service import leadership_title_sort_key
 from shared.api import error_response, success_response
 from shared.db import chunked_in_queryset_list
 
 ALLOWED_ROLES = {"developer", "super_admin", "admin", "assistant_admin"}
 
 LEADERSHIP_RANK: dict[str, int] = {
+    "العضو المنتدب": 1,
     "العضو المنتدب / رئيس مجلس الادارة": 1,
     "رئيس قطاع / مساعد رئيس الشركة": 2,
-    "مدير عام": 3,
-    "مدير عام تنفيذي": 4,
+    "مدير عام تنفيذي": 3,
+    "مدير عام": 4,
     "مدير إدارة / منسق ممتاز": 5,
     "رئيس قسم / منسق": 6,
     "مشرف / رئيس وردية": 7,
@@ -273,7 +275,33 @@ def _apply_kpi_and_sort(
     sort_dir = str(request.query_params.get("sortDir") or "asc").strip().lower()
     if sort_by == "leadershipTitle":
         rank_expr = Case(
-            *[When(leadership_title=title, then=Value(rank)) for title, rank in LEADERSHIP_RANK.items()],
+            When(Q(leadership_title__contains="العضو المنتدب") | Q(leadership_title__contains="رئيس مجلس"), then=Value(1)),
+            When(
+                Q(leadership_title__contains="رئيس قطاع")
+                | Q(leadership_title__contains="مساعد رئيس الشركة")
+                | Q(leadership_title__contains="إدارة مركزية"),
+                then=Value(2),
+            ),
+            When(leadership_title__contains="مدير عام تنفيذي", then=Value(3)),
+            When(leadership_title__contains="مدير عام", then=Value(4)),
+            When(
+                Q(leadership_title__contains="مدير إدارة")
+                | Q(leadership_title__contains="مدير ادارة")
+                | Q(leadership_title__contains="منسق ممتاز"),
+                then=Value(5),
+            ),
+            When(
+                Q(leadership_title__contains="رئيس قسم") | Q(leadership_title__contains="رئيس وحدة"),
+                then=Value(6),
+            ),
+            When(
+                Q(leadership_title__contains="مشرف") | Q(leadership_title__contains="رئيس وردية"),
+                then=Value(7),
+            ),
+            When(
+                Q(leadership_title__contains="قائد فريق") | Q(leadership_title__contains="منسق"),
+                then=Value(8),
+            ),
             default=Value(999),
             output_field=IntegerField(),
         )
@@ -662,7 +690,7 @@ class AdminWorkforceDirectoryView(APIView):
                 for t in User.objects.exclude(leadership_title__isnull=True).values_list("leadership_title", flat=True)
                 if t and t.strip()
             },
-            key=lambda t: (LEADERSHIP_RANK.get(t, 999), t),
+            key=lambda t: leadership_title_sort_key(t),
         )
 
         # Missing essential data counts (reflecting active filters except missingData)

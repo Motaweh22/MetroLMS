@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { apiClient } from '@/core/api/apiClient';
 import { Modal } from '@/shared/ui/Modal';
 import { Button } from '@/shared/ui/Button';
@@ -7,6 +7,7 @@ import { Icon } from '@/shared/ui/Icon';
 import { useToast } from '@/shared/ui/Toast';
 import {
   formatMaritalStatusByGender,
+  detectDateOfBirthFromNationalId,
   detectGenderFromNationalId,
   calculateExpectedRetirementDate,
   formatRemainingRetirementAr,
@@ -57,7 +58,7 @@ export interface EditUserModalProps {
   isOpen: boolean;
   user: ManagedUserDTO | null;
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: (updatedName?: string) => void;
 }
 
 const INPUT_CLASS =
@@ -106,20 +107,50 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
   const [leadershipTitleOptions, setLeadershipTitleOptions] = useState<string[]>([]);
   const [retirementAge, setRetirementAge] = useState<number>(60);
 
+  const [isLoadingCatalogs, setIsLoadingCatalogs] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorPopoutMessage, setErrorPopoutMessage] = useState<string | null>(null);
+  const [errorFieldId, setErrorFieldId] = useState<string | null>(null);
   const [phoneError, setPhoneError] = useState<string | undefined>(undefined);
   const [phoneTouched, setPhoneTouched] = useState(false);
+  const errorAlertRef = useRef<HTMLDivElement>(null);
+
+  const reportSaveError = (message: string, fieldId?: string) => {
+    setError(message);
+    setErrorFieldId(fieldId || null);
+    setErrorPopoutMessage(message);
+  };
+
+  const handleErrorPopoutContinue = () => {
+    setErrorPopoutMessage(null);
+    if (errorAlertRef.current && typeof errorAlertRef.current.scrollIntoView === 'function') {
+      errorAlertRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    if (errorFieldId && typeof document !== 'undefined') {
+      const targetEl = document.getElementById(errorFieldId);
+      if (targetEl && typeof targetEl.focus === 'function') {
+        targetEl.focus();
+      }
+    }
+  };
 
   useEffect(() => {
     if (!isOpen || !user) return;
     setError(null);
+    setErrorPopoutMessage(null);
+    setErrorFieldId(null);
     setPhoneError(undefined);
     setPhoneTouched(false);
     setName(user.name || '');
     setNameEn(user.nameEn || '');
-    setPhone(sanitizeEgyptMobile11(user.phone || ''));
-    setEmail(user.email && user.email !== user.phone ? user.email : '');
+    setPhone(sanitizeEgyptMobile11(user.phone || user.phoneE164 || ''));
+    const rawEmail = (user.email || '').trim();
+    setEmail(
+      rawEmail && rawEmail !== user.phone && rawEmail !== user.phoneE164 && rawEmail.includes('@')
+        ? rawEmail
+        : ''
+    );
     const initialGender: UserGender =
       user.gender === 'female' || user.gender === 'male'
         ? user.gender
@@ -150,6 +181,7 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
     setShowPassword(false);
 
     let active = true;
+    setIsLoadingCatalogs(true);
     Promise.allSettled([
       apiClient<{ maritalStatuses?: CatalogItem[] }>('/api/admin/organization/marital-statuses'),
       apiClient<{ militaryStatuses?: CatalogItem[] }>('/api/admin/organization/military-statuses'),
@@ -159,68 +191,78 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
       apiClient<{ jobTitles?: CatalogItem[] }>('/api/admin/organization/job-titles'),
       apiClient<{ leadershipTitles?: CatalogItem[] }>('/api/admin/organization/leadership-titles'),
       apiClient<{ retirementAge?: number }>('/api/admin/organization/retirement-settings'),
-    ]).then(([maritalRes, militaryRes, lineRes, sectorRes, deptRes, jobRes, leadershipRes, retirementRes]) => {
-      if (!active) return;
-      if (retirementRes.status === 'fulfilled' && typeof retirementRes.value.retirementAge === 'number') {
-        setRetirementAge(retirementRes.value.retirementAge);
-      }
-      const mList = maritalRes.status === 'fulfilled' ? maritalRes.value.maritalStatuses || [] : [];
-      const milList = militaryRes.status === 'fulfilled' ? militaryRes.value.militaryStatuses || [] : [];
-      const lList = lineRes.status === 'fulfilled' ? lineRes.value.metroLines || [] : [];
-      const sList = sectorRes.status === 'fulfilled' ? sectorRes.value.sectors || [] : [];
-      const dList = deptRes.status === 'fulfilled' ? deptRes.value.departments || [] : [];
-      const jList = jobRes.status === 'fulfilled' ? jobRes.value.jobTitles || [] : [];
-      const ltRecords =
-        leadershipRes.status === 'fulfilled' ? leadershipRes.value.leadershipTitles || [] : [];
-      const ltNames = ltRecords
-        .filter((lt) => lt.isActive !== false || (lt.nameAr || lt.name || '') === user.leadershipTitle)
-        .map((lt) => lt.nameAr || lt.name || '')
-        .filter(Boolean);
-      setLeadershipTitleOptions(ltNames);
-
-      setMaritalStatuses(mList);
-      setMilitaryStatuses(milList);
-      setMetroLines(lList);
-      setSectorRecords(sList);
-      setDepartmentRecords(dList);
-      setJobTitleRecords(jList);
-
-      if (!initialExternal && user.sectorId == null && user.department) {
-        const matchedDept = dList.find((d) => (d.nameAr || d.name || '') === user.department);
-        if (matchedDept?.sectorId != null) {
-          setSectorKey(String(matchedDept.sectorId));
+    ])
+      .then(([maritalRes, militaryRes, lineRes, sectorRes, deptRes, jobRes, leadershipRes, retirementRes]) => {
+        if (!active) return;
+        if (retirementRes.status === 'fulfilled' && typeof retirementRes.value.retirementAge === 'number') {
+          setRetirementAge(retirementRes.value.retirementAge);
         }
-      }
+        const mList = maritalRes.status === 'fulfilled' ? maritalRes.value.maritalStatuses || [] : [];
+        const milList = militaryRes.status === 'fulfilled' ? militaryRes.value.militaryStatuses || [] : [];
+        const lList = lineRes.status === 'fulfilled' ? lineRes.value.metroLines || [] : [];
+        const sList = sectorRes.status === 'fulfilled' ? sectorRes.value.sectors || [] : [];
+        const dList = deptRes.status === 'fulfilled' ? deptRes.value.departments || [] : [];
+        const jList = jobRes.status === 'fulfilled' ? jobRes.value.jobTitles || [] : [];
+        const ltRecords =
+          leadershipRes.status === 'fulfilled' ? leadershipRes.value.leadershipTitles || [] : [];
+        const ltNames = ltRecords
+          .filter((lt) => lt.isActive !== false || (lt.nameAr || lt.name || '') === user.leadershipTitle)
+          .map((lt) => lt.nameAr || lt.name || '')
+          .filter(Boolean);
+        setLeadershipTitleOptions(ltNames);
 
-      const matchedMarital =
-        (user.maritalStatusId != null
-          ? mList.find((m) => String(m.id) === String(user.maritalStatusId))
-          : undefined) ||
-        mList.find(
-          (m) =>
-            (m.nameAr || m.name) === user.maritalStatus ||
-            formatMaritalStatusByGender(m.code, initialGender, m.nameAr || '') === user.maritalStatus
+        setMaritalStatuses(mList);
+        setMilitaryStatuses(milList);
+        setMetroLines(lList);
+        setSectorRecords(sList);
+        setDepartmentRecords(dList);
+        setJobTitleRecords(jList);
+
+        if (!initialExternal && user.sectorId == null && user.department) {
+          const matchedDept = dList.find((d) => (d.nameAr || d.name || '') === user.department);
+          if (matchedDept?.sectorId != null) {
+            setSectorKey(String(matchedDept.sectorId));
+          }
+        }
+
+        const matchedMarital =
+          (user.maritalStatusId != null
+            ? mList.find((m) => String(m.id) === String(user.maritalStatusId))
+            : undefined) ||
+          mList.find(
+            (m) =>
+              (m.nameAr || m.name) === user.maritalStatus ||
+              formatMaritalStatusByGender(m.code, initialGender, m.nameAr || '') === user.maritalStatus
+          );
+        const matchedMilitary =
+          (user.militaryServiceStatusId != null
+            ? milList.find((m) => String(m.id) === String(user.militaryServiceStatusId))
+            : undefined) ||
+          milList.find((m) => (m.nameAr || m.name) === user.militaryServiceStatus);
+        const matchedLine =
+          (user.metroLineId != null
+            ? lList.find((l) => String(l.id) === String(user.metroLineId))
+            : undefined) ||
+          (user.metroLine
+            ? lList.find((l) => (l.nameAr || l.name) === user.metroLine)
+            : undefined);
+
+        setMaritalStatusId(matchedMarital ? String(matchedMarital.id) : mList[0] ? String(mList[0].id) : '');
+        const naMil = milList.find((m) => m.code === 'not_applicable');
+        setMilitaryServiceStatusId(
+          matchedMilitary
+            ? String(matchedMilitary.id)
+            : initialGender === 'female' && naMil
+              ? String(naMil.id)
+              : milList[0]
+                ? String(milList[0].id)
+                : ''
         );
-      const matchedMilitary =
-        (user.militaryServiceStatusId != null
-          ? milList.find((m) => String(m.id) === String(user.militaryServiceStatusId))
-          : undefined) ||
-        milList.find((m) => (m.nameAr || m.name) === user.militaryServiceStatus);
-      const matchedLine = lList.find((l) => (l.nameAr || l.name) === user.metroLine);
-
-      setMaritalStatusId(matchedMarital ? String(matchedMarital.id) : mList[0] ? String(mList[0].id) : '');
-      const naMil = milList.find((m) => m.code === 'not_applicable');
-      setMilitaryServiceStatusId(
-        matchedMilitary
-          ? String(matchedMilitary.id)
-          : initialGender === 'female' && naMil
-            ? String(naMil.id)
-            : milList[0]
-              ? String(milList[0].id)
-              : ''
-      );
-      setMetroLineId(matchedLine ? String(matchedLine.id) : lList[0] ? String(lList[0].id) : '');
-    });
+        setMetroLineId(matchedLine ? String(matchedLine.id) : '');
+      })
+      .finally(() => {
+        if (active) setIsLoadingCatalogs(false);
+      });
 
     return () => {
       active = false;
@@ -260,17 +302,24 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
   }, [departmentsForSelectedSector, department, isExternalTraining, user?.departmentIsActive]);
 
   const jobTitleOptionsForDept = useMemo(() => {
-    if (isExternalTraining || jobTitleRecords.length === 0) return [];
+    if (isExternalTraining) return [];
     const matchedDept = departmentsForSelectedSector.find((d) => (d.nameAr || d.name || '') === department);
-    if (!matchedDept) return [];
-    return jobTitleRecords
-      .filter(
-        (j) =>
-          (j.departmentId == null || String(j.departmentId) === String(matchedDept.id)) &&
-          (j.isActive !== false || (j.nameAr || j.name || '') === jobTitle)
-      )
-      .map((j) => j.nameAr || j.name || '')
-      .filter(Boolean);
+    const catalogTitles =
+      matchedDept && jobTitleRecords.length > 0
+        ? jobTitleRecords
+            .filter(
+              (j) =>
+                (j.departmentId == null || String(j.departmentId) === String(matchedDept.id)) &&
+                (j.isActive !== false || (j.nameAr || j.name || '') === jobTitle)
+            )
+            .map((j) => j.nameAr || j.name || '')
+            .filter(Boolean)
+        : [];
+    const currentTrimmed = jobTitle.trim();
+    if (currentTrimmed && !catalogTitles.includes(currentTrimmed)) {
+      return [currentTrimmed, ...catalogTitles];
+    }
+    return catalogTitles;
   }, [jobTitleRecords, departmentsForSelectedSector, department, isExternalTraining, jobTitle]);
 
   const filteredJobTitles = useMemo(() => {
@@ -304,11 +353,13 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || isSubmitting) return;
+    if (!user || isSubmitting || isLoadingCatalogs) return;
     setError(null);
+    setErrorPopoutMessage(null);
+    setErrorFieldId(null);
 
     if (!name.trim()) {
-      setError('الاسم الكامل مطلوب.');
+      reportSaveError('الاسم الكامل مطلوب.', 'edit-user-name');
       return;
     }
 
@@ -316,30 +367,47 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
     if (nextPhoneError) {
       setPhoneTouched(true);
       setPhoneError(nextPhoneError);
-      setError(nextPhoneError);
+      reportSaveError(nextPhoneError, 'edit-user-phone');
+      return;
+    }
+
+    if (nationalId.trim() && !/^\d{14}$/.test(nationalId.trim())) {
+      reportSaveError('الرقم القومي يجب أن يتكون من 14 رقماً.', 'edit-user-nid');
+      return;
+    }
+
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      reportSaveError('يرجى إدخال بريد إلكتروني صحيح أو ترك الحقل فارغاً.', 'edit-user-email');
+      return;
+    }
+
+    if (serviceEndDate && appointmentDate && serviceEndDate < appointmentDate) {
+      reportSaveError('تاريخ انتهاء الخدمة لا يمكن أن يسبق تاريخ التعيين.', 'edit-user-service-end');
       return;
     }
 
     if (newPassword) {
       const pwEval = evaluatePasswordStrength(newPassword, { phone, name });
       if (!pwEval.isValidForSave && pwEval.errorMessage) {
-        setError(pwEval.errorMessage);
+        reportSaveError(pwEval.errorMessage, 'edit-user-password');
         return;
       }
       if (newPassword !== confirmPassword) {
-        setError('كلمة المرور الجديدة وتأكيدها غير متطابقتين.');
+        reportSaveError('كلمة المرور الجديدة وتأكيدها غير متطابقتين.', 'edit-user-confirm-password');
         return;
       }
     }
 
-    const primaryQualErr = validatePrimaryQualification(primaryQualification);
+    const primaryQualErr = validatePrimaryQualification(primaryQualification, {
+      allowPartialLegacy: true,
+    });
     if (primaryQualErr) {
-      setError(primaryQualErr);
+      reportSaveError(primaryQualErr);
       return;
     }
     const postgradErr = validatePostgraduateDegrees(postgraduateDegrees);
     if (postgradErr) {
-      setError(postgradErr);
+      reportSaveError(postgradErr);
       return;
     }
 
@@ -350,10 +418,11 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
         : undefined;
       const matchedJobObj = !isExternalTraining
         ? jobTitleRecords.find(
-          (j) =>
-            (j.nameAr || j.name || '') === jobTitle.trim() &&
-            (j.departmentId == null || (matchedDeptObj && String(j.departmentId) === String(matchedDeptObj.id)))
-        )
+            (j) =>
+              (j.nameAr || j.name || '') === jobTitle.trim() &&
+              (j.departmentId == null ||
+                (matchedDeptObj && String(j.departmentId) === String(matchedDeptObj.id)))
+          ) || jobTitleRecords.find((j) => (j.nameAr || j.name || '') === jobTitle.trim())
         : undefined;
 
       const payload: Record<string, unknown> = {
@@ -379,9 +448,17 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
         registrationType: isExternalTraining ? 'external_training' : 'internal_employee',
         isTemporary: isExternalTraining ? false : isTemporary,
         sectorId: !isExternalTraining && sectorKey ? Number(sectorKey) : null,
-        departmentId: matchedDeptObj ? Number(matchedDeptObj.id) : null,
-        jobTitleId: matchedJobObj ? Number(matchedJobObj.id) : null,
-        metroLineId: isExternalTraining ? null : metroLineId || undefined,
+        departmentId: matchedDeptObj
+          ? Number(matchedDeptObj.id)
+          : !isExternalTraining && department.trim() && department.trim() === (user.department || '').trim() && user.departmentId != null
+            ? Number(user.departmentId)
+            : null,
+        jobTitleId: matchedJobObj
+          ? Number(matchedJobObj.id)
+          : !isExternalTraining && jobTitle.trim() && jobTitle.trim() === (user.jobTitle || '').trim() && user.jobTitleId != null
+            ? Number(user.jobTitleId)
+            : null,
+        metroLineId: isExternalTraining ? null : metroLineId || null,
         employeeNumber: employeeNumber.trim(),
         department: isExternalTraining ? '' : department.trim(),
         jobTitle: isExternalTraining ? '' : jobTitle.trim(),
@@ -393,29 +470,31 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
         payload.password = newPassword;
       }
       await userManagementApi.updateUser(user.id, payload as Partial<CreateUserRequestDTO>);
-      toast.success(`تم تحديث بيانات "${name.trim()}" بنجاح.`);
-      onSuccess();
+      onSuccess(name.trim());
       onClose();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'تعذر تحديث بيانات المستخدم.');
+      reportSaveError(err instanceof Error ? err.message : 'تعذر تحديث بيانات المستخدم.');
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
+    <>
     <Modal
       isOpen={isOpen}
-      onClose={() => !isSubmitting && onClose()}
+      onClose={() => !isSubmitting && !errorPopoutMessage && onClose()}
       title="تعديل البيانات الشخصية والوظيفية"
       size="2xl"
       dataTestId="edit-user-modal"
     >
       <form onSubmit={handleSubmit} className="space-y-5 text-right" noValidate>
         {error && (
-          <Alert variant="danger" title="تعذر حفظ التعديلات">
-            {error}
-          </Alert>
+          <div ref={errorAlertRef}>
+            <Alert variant="danger" title="تعذر حفظ التعديلات" data-testid="edit-user-error-alert">
+              {error}
+            </Alert>
+          </div>
         )}
 
         {/* 1. Personal Information */}
@@ -483,6 +562,12 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
                   if (detected) {
                     handleGenderChange(detected);
                   }
+                  if (!dateOfBirth) {
+                    const detectedDob = detectDateOfBirthFromNationalId(val);
+                    if (detectedDob) {
+                      setDateOfBirth(detectedDob);
+                    }
+                  }
                 }}
                 className={`${INPUT_CLASS} text-left`}
               />
@@ -494,9 +579,10 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
               </label>
               <input
                 id="edit-user-phone"
+                data-testid="edit-user-phone-input"
                 type="tel"
                 inputMode="numeric"
-                maxLength={11}
+                maxLength={20}
                 required
                 dir="ltr"
                 placeholder="01012345678"
@@ -754,12 +840,15 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
                     onChange={(val) => setMetroLineId(val)}
                     placeholder="اختر خط المترو"
                     emptyMessage="لا توجد خطوط مترو مسجلة"
-                    options={metroLines
-                      .filter((l) => l.isActive !== false || String(l.id) === metroLineId)
-                      .map((l) => ({
-                        value: String(l.id),
-                        label: `${l.nameAr || l.name || String(l.id)}${l.isActive === false ? ' (غير نشط)' : ''}`,
-                      }))}
+                    options={[
+                      { value: '', label: 'بدون خط (غير محدد)' },
+                      ...metroLines
+                        .filter((l) => l.isActive !== false || String(l.id) === metroLineId)
+                        .map((l) => ({
+                          value: String(l.id),
+                          label: `${l.nameAr || l.name || String(l.id)}${l.isActive === false ? ' (غير نشط)' : ''}`,
+                        })),
+                    ]}
                   />
                 </div>
               </>
@@ -887,6 +976,7 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
             onChange={setPrimaryQualification}
             disabled={isSubmitting}
             testIdPrefix="edit-user-qual"
+            optionalDetails
           />
 
           <PostgraduateDegreesEditor
@@ -1008,6 +1098,17 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
           />
         </div>
 
+        {error && (
+          <div
+            role="alert"
+            className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs font-medium text-danger flex items-center gap-2"
+            data-testid="edit-user-footer-error"
+          >
+            <Icon name="alertCircle" size="sm" className="shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
         <div className="flex items-center justify-end gap-3 pt-4 border-t border-border">
           <Button
             type="button"
@@ -1023,7 +1124,7 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
             variant="primary"
             size="sm"
             isLoading={isSubmitting}
-            disabled={isSubmitting}
+            disabled={isSubmitting || isLoadingCatalogs}
             data-testid="edit-user-submit-btn"
           >
             <Icon name="save" size="sm" className="ml-1.5" />
@@ -1032,5 +1133,56 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
         </div>
       </form>
     </Modal>
+
+    {isOpen && errorPopoutMessage && (
+      <div
+        className="fixed inset-0 z-[70] flex items-center justify-center p-4"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="edit-user-error-popout-title"
+        data-testid="edit-user-error-popout"
+      >
+        <div
+          className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+          onClick={handleErrorPopoutContinue}
+          aria-hidden="true"
+        />
+        <div
+          className="relative z-10 w-full max-w-md rounded-2xl border border-danger/30 bg-bg p-6 shadow-2xl text-center space-y-4"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="w-12 h-12 rounded-2xl bg-danger/10 text-danger mx-auto flex items-center justify-center border border-danger/20">
+            <Icon name="alertCircle" size="lg" />
+          </div>
+          <div className="space-y-1.5">
+            <h3
+              id="edit-user-error-popout-title"
+              className="text-base font-bold text-text-heading"
+            >
+              يرجى استكمال البيانات
+            </h3>
+            <p
+              className="text-xs sm:text-sm text-text-muted leading-relaxed"
+              data-testid="edit-user-error-popout-message"
+            >
+              {errorPopoutMessage}
+            </p>
+          </div>
+          <div className="pt-1 flex justify-center">
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={handleErrorPopoutContinue}
+              data-testid="edit-user-error-popout-continue-btn"
+              className="min-w-28"
+            >
+              متابعة
+            </Button>
+          </div>
+        </div>
+      </div>
+    )}
+    </>
   );
 };

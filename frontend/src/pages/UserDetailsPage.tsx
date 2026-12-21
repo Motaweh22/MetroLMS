@@ -76,15 +76,18 @@ export const UserDetailsPage: React.FC = () => {
   const [statusModalTarget, setStatusModalTarget] = useState<UserStatus>('suspended');
   const [isEditModalOpen, setIsEditModalOpen] = useState<boolean>(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState<boolean>(false);
+  const [saveSuccessUserName, setSaveSuccessUserName] = useState<string | null>(null);
 
-  const fetchTranscript = useCallback(async () => {
+  const fetchTranscript = useCallback(async (options?: { silent?: boolean }) => {
     if (!userId) {
       setNotFound(true);
       setIsLoading(false);
       return;
     }
 
-    setIsLoading(true);
+    if (!options?.silent) {
+      setIsLoading(true);
+    }
     setError(null);
     setNotFound(false);
 
@@ -104,7 +107,9 @@ export const UserDetailsPage: React.FC = () => {
         setError(msg);
       }
     } finally {
-      setIsLoading(false);
+      if (!options?.silent) {
+        setIsLoading(false);
+      }
     }
   }, [userId]);
 
@@ -205,7 +210,7 @@ export const UserDetailsPage: React.FC = () => {
               type="button"
               variant="outline"
               size="sm"
-              onClick={fetchTranscript}
+              onClick={() => void fetchTranscript()}
               data-testid="retry-transcript-btn"
             >
               <Icon name="refresh" size="sm" className="ml-1" />
@@ -334,7 +339,9 @@ export const UserDetailsPage: React.FC = () => {
           <div>
             <span className="text-text-muted block text-[11px] mb-0.5">البريد الإلكتروني الوظيفي</span>
             <span className="font-medium text-text font-mono" dir="ltr">
-              {user.email || '—'}
+              {user.email && user.email !== user.phone && user.email !== user.phoneE164 && user.email.includes('@')
+                ? user.email
+                : '—'}
             </span>
           </div>
           <div>
@@ -387,6 +394,24 @@ export const UserDetailsPage: React.FC = () => {
               {user.registrationType === 'external_training'
                 ? 'متدرب خارجي'
                 : user.sector || user.sectorNameAr || '—'}
+            </span>
+          </div>
+          <div>
+            <span className="text-text-muted block text-[11px] mb-0.5">الإدارة</span>
+            <span className="font-medium text-text" data-testid="user-details-department">
+              {user.registrationType === 'external_training' ? '—' : user.department || '—'}
+            </span>
+          </div>
+          <div>
+            <span className="text-text-muted block text-[11px] mb-0.5">المسمى الوظيفي</span>
+            <span className="font-medium text-text" data-testid="user-details-job-title">
+              {user.registrationType === 'external_training' ? '—' : user.jobTitle || '—'}
+            </span>
+          </div>
+          <div>
+            <span className="text-text-muted block text-[11px] mb-0.5">الصفة القيادية</span>
+            <span className="font-medium text-text" data-testid="user-details-leadership-title">
+              {user.registrationType === 'external_training' ? '—' : user.leadershipTitle || '—'}
             </span>
           </div>
           <div>
@@ -496,8 +521,59 @@ export const UserDetailsPage: React.FC = () => {
         isOpen={isEditModalOpen}
         user={user}
         onClose={() => setIsEditModalOpen(false)}
-        onSuccess={fetchTranscript}
+        onSuccess={(updatedName) => {
+          setSaveSuccessUserName(updatedName || user.name);
+          void fetchTranscript({ silent: true });
+        }}
       />
+
+      {/* Save Success Popout Confirmation */}
+      {saveSuccessUserName && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-user-success-popout-title"
+          data-testid="edit-user-success-popout"
+        >
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-xs"
+            onClick={() => setSaveSuccessUserName(null)}
+            aria-hidden="true"
+          />
+          <div
+            className="relative z-10 w-full max-w-md rounded-2xl border border-success/30 bg-bg p-6 shadow-2xl text-center space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-12 h-12 rounded-2xl bg-success/10 text-success mx-auto flex items-center justify-center border border-success/20">
+              <Icon name="checkCircle" size="lg" />
+            </div>
+            <div className="space-y-1.5">
+              <h3
+                id="edit-user-success-popout-title"
+                className="text-base font-bold text-text-heading"
+              >
+                تم حفظ التعديلات بنجاح
+              </h3>
+              <p className="text-xs sm:text-sm text-text-muted leading-relaxed">
+                تم تحديث بيانات «{saveSuccessUserName}» بنجاح.
+              </p>
+            </div>
+            <div className="pt-1 flex justify-center">
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={() => setSaveSuccessUserName(null)}
+                data-testid="edit-user-success-popout-btn"
+                className="min-w-28"
+              >
+                متابعة
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Safe D-01 Delete User Modal with Clear Blocker Reasons */}
       <DeleteUserModal

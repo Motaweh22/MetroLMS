@@ -41,6 +41,31 @@ class OrganizationPermissionError(Exception):
     """Raised when actor violates RBAC hierarchy while resolving linked users (HTTP 403)."""
 
 
+def leadership_title_sort_key(name_ar: str, item_id: int = 0) -> tuple[int, int, str]:
+    """Return hierarchical sort key (highest rank first) for Cairo Metro leadership titles."""
+    clean = " ".join(str(name_ar or "").strip().split())
+    norm = clean.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ة", "ه")
+    if "العضو المنتدب" in norm or "رئيس مجلس الادار" in norm:
+        rank = 1
+    elif "رئيس قطاع" in norm or "مساعد رئيس الشركه" in norm or "رئيس اداره مركزيه" in norm:
+        rank = 2
+    elif "مدير عام تنفيذي" in norm:
+        rank = 3
+    elif "مدير عام" in norm:
+        rank = 4
+    elif "مدير اداره" in norm or "منسق ممتاز" in norm:
+        rank = 5
+    elif "رئيس قسم" in norm or "رئيس وحده" in norm:
+        rank = 6
+    elif "مشرف" in norm or "رئيس ورديه" in norm:
+        rank = 7
+    elif "قائد فريق" in norm or "منسق" in norm:
+        rank = 8
+    else:
+        rank = 99
+    return (rank, int(item_id or 0), clean)
+
+
 def can_actor_modify_user(actor: User, target: User) -> bool:
     """Mirror UserDetailView hierarchy rules (`admin`/`super_admin`/`developer`)."""
     actor_role = getattr(actor, "role_id", "")

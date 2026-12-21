@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { apiClient, ApiError } from '@/core/api/apiClient';
 import { Card } from '@/shared/ui/Card';
 import { Button } from '@/shared/ui/Button';
@@ -101,9 +101,33 @@ const TABS: TabConfig[] = [
   },
 ];
 
+const VALID_TAB_KEYS: ReadonlySet<CatalogTabKey> = new Set([
+  'sectors',
+  'departments',
+  'job-titles',
+  'leadership-titles',
+  'metro-lines',
+]);
+
 export const OrganizationCatalogPage: React.FC = () => {
   const toast = useToast();
-  const [activeTab, setActiveTab] = useState<CatalogTabKey>('departments');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawTabParam = searchParams.get('tab') as CatalogTabKey | null;
+  const activeTab: CatalogTabKey =
+    rawTabParam && VALID_TAB_KEYS.has(rawTabParam) ? rawTabParam : 'sectors';
+  const setActiveTab = useCallback(
+    (nextTab: CatalogTabKey) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.set('tab', nextTab);
+          return next;
+        },
+        { replace: true }
+      );
+    },
+    [setSearchParams]
+  );
   const [items, setItems] = useState<CatalogRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

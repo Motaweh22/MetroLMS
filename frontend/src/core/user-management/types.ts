@@ -206,6 +206,8 @@ export interface ManagedUserDTO {
   email: string;
   /** Contact phone number (where available from HR/legacy fixtures) */
   phone?: string;
+  /** Canonical E.164 Egyptian phone number returned by backend */
+  phoneE164?: string;
   /** Registration type: internal employee vs external training */
   registrationType?: 'internal_employee' | 'external_training';
   /** Whether the internal employee is on a temporary contract (مؤقت) */

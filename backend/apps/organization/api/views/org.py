@@ -41,6 +41,7 @@ from apps.organization.services.org_service import (
     get_configured_retirement_age,
     get_retirement_recalculation_job,
     inspect_catalog_dependencies,
+    leadership_title_sort_key,
     link_department_job_title,
     resolve_catalog_dependencies,
     start_retirement_age_recalculation_job,
@@ -447,6 +448,13 @@ class LeadershipTitleListView(_BaseCatalogListView):
     model = LeadershipTitleCatalog
     key_name = "leadershipTitles"
     catalog_slug = "leadership-titles"
+
+    def get(self, request: Request):
+        qs = self.model.objects.all().order_by("id")
+        if str(request.query_params.get("activeOnly", "")).lower() in {"1", "true", "yes"}:
+            qs = qs.filter(is_active=True)
+        ordered = sorted(qs, key=lambda row: leadership_title_sort_key(row.name_ar, row.id))
+        return success_response({self.key_name: self._serialize_with_usage(request, ordered)})
 
 
 class LeadershipTitleDetailView(_BaseCatalogDetailView):

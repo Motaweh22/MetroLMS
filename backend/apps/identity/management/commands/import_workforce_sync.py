@@ -136,6 +136,29 @@ class Command(BaseCommand):
 
         if not candidate_rows:
             wb.close()
+            # Ensure any leadership titles already stored on users exist in LeadershipTitleCatalog
+            existing_lt = {l.name_ar.strip() for l in LeadershipTitleCatalog.objects.all()}
+            missing_lt = []
+            for raw_lt in (
+                User.objects.exclude(leadership_title__isnull=True)
+                .exclude(leadership_title="")
+                .values_list("leadership_title", flat=True)
+                .distinct()
+            ):
+                clean_lt = (raw_lt or "").strip()
+                if clean_lt and clean_lt not in existing_lt:
+                    LeadershipTitleCatalog.objects.get_or_create(
+                        name_ar=clean_lt,
+                        defaults={"is_active": True},
+                    )
+                    existing_lt.add(clean_lt)
+                    missing_lt.append(clean_lt)
+            if missing_lt:
+                self.stdout.write(
+                    self.style.SUCCESS(
+                        f"[workforce-sync] Backfilled {len(missing_lt)} missing leadership titles into catalog."
+                    )
+                )
             self.stdout.write(
                 f"[workforce-sync] No new national_id records found (scanned={total_scanned})."
             )
@@ -219,8 +242,16 @@ class Command(BaseCommand):
                     )
                     line_by_ar[line_ar] = metro_line
 
-            leadership_obj = leadership_by_ar.get(lead_ar) if lead_ar else None
-            leadership_str = (leadership_obj.name_ar if leadership_obj else lead_ar) or None
+            leadership_str = None
+            if lead_ar:
+                leadership_obj = leadership_by_ar.get(lead_ar)
+                if leadership_obj is None:
+                    leadership_obj, _ = LeadershipTitleCatalog.objects.get_or_create(
+                        name_ar=lead_ar,
+                        defaults={"is_active": True},
+                    )
+                    leadership_by_ar[lead_ar] = leadership_obj
+                leadership_str = leadership_obj.name_ar
 
             sector_obj = None
             if sector_ar:

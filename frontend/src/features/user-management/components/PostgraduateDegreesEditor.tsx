@@ -43,6 +43,23 @@ export function formatPrimaryQualification(val: PrimaryQualificationValue): stri
   return parts.join(' ').trim();
 }
 
+const LEGACY_DEGREE_PREFIX_MAP: Array<{ prefix: string; degreeType: string }> = [
+  { prefix: 'دبلوم فوق متوسط / معهد فني', degreeType: 'دبلوم فوق متوسط / معهد فني' },
+  { prefix: 'دبلوم فوق متوسط', degreeType: 'دبلوم فوق متوسط / معهد فني' },
+  { prefix: 'معهد فني', degreeType: 'دبلوم فوق متوسط / معهد فني' },
+  { prefix: 'فوق متوسط', degreeType: 'دبلوم فوق متوسط / معهد فني' },
+  { prefix: 'دبلوم فني / متوسط', degreeType: 'دبلوم فني / متوسط' },
+  { prefix: 'دبلوم فني', degreeType: 'دبلوم فني / متوسط' },
+  { prefix: 'دبلوم متوسط', degreeType: 'دبلوم فني / متوسط' },
+  { prefix: 'ثانوية عامة / أزهرية', degreeType: 'ثانوية عامة / أزهرية' },
+  { prefix: 'ثانوية عامة', degreeType: 'ثانوية عامة / أزهرية' },
+  { prefix: 'ثانوية أزهرية', degreeType: 'ثانوية عامة / أزهرية' },
+  { prefix: 'بكالوريوس', degreeType: 'بكالوريوس' },
+  { prefix: 'ليسانس', degreeType: 'ليسانس' },
+  { prefix: 'دبلوم', degreeType: 'دبلوم فني / متوسط' },
+  { prefix: 'أخرى', degreeType: 'أخرى' },
+];
+
 export function parsePrimaryQualification(raw: string | undefined | null): PrimaryQualificationValue {
   const clean = (raw || '').trim();
   if (!clean) return { ...EMPTY_PRIMARY_QUALIFICATION };
@@ -65,18 +82,46 @@ export function parsePrimaryQualification(raw: string | undefined | null): Prima
 
   let degreeType = '';
   let specialization = remaining;
-  for (const candidate of PRIMARY_QUALIFICATION_TYPES) {
-    if (remaining === candidate || remaining.startsWith(`${candidate} `)) {
-      degreeType = candidate;
-      specialization = remaining.slice(candidate.length).trim();
+  for (const { prefix, degreeType: mappedType } of LEGACY_DEGREE_PREFIX_MAP) {
+    if (
+      remaining === prefix ||
+      remaining.startsWith(`${prefix} `) ||
+      remaining.startsWith(`${prefix}-`) ||
+      remaining.startsWith(`${prefix}–`) ||
+      remaining.startsWith(`${prefix}:`)
+    ) {
+      degreeType = mappedType;
+      specialization = remaining
+        .slice(prefix.length)
+        .replace(/^[\s\-–—:]+/, '')
+        .trim();
       break;
     }
+  }
+
+  // Fallback for legacy/imported values such as "إعدادية", "ابتدائية", "غير محدد"
+  if (!degreeType && remaining) {
+    degreeType = 'أخرى';
+    specialization = remaining;
   }
 
   return { degreeType, specialization, institution, year };
 }
 
-export function validatePrimaryQualification(val: PrimaryQualificationValue): string | null {
+export function validatePrimaryQualification(
+  val: PrimaryQualificationValue,
+  options?: { allowPartialLegacy?: boolean }
+): string | null {
+  const allowPartialLegacy = Boolean(options?.allowPartialLegacy);
+  if (allowPartialLegacy) {
+    if (!val.degreeType.trim() && !val.specialization.trim()) {
+      return 'يرجى اختيار نوع المؤهل الدراسي أو إدخال التخصص';
+    }
+    if (val.year.trim() && !/^\d{4}$/.test(val.year.trim())) {
+      return 'يرجى إدخال سنة التخرج بشكل صحيح (4 أرقام) أو تركها فارغة';
+    }
+    return null;
+  }
   if (!val.degreeType.trim()) return 'يرجى اختيار نوع المؤهل الدراسي';
   if (!val.specialization.trim()) return 'يرجى إدخال التخصص / مجال الدراسة';
   if (!val.institution.trim()) return 'يرجى إدخال الجامعة / المعهد / الجهة';
@@ -110,6 +155,7 @@ export interface PrimaryQualificationFieldsProps {
   disabled?: boolean;
   error?: string;
   testIdPrefix?: string;
+  optionalDetails?: boolean;
 }
 
 export const PrimaryQualificationFields: React.FC<PrimaryQualificationFieldsProps> = ({
@@ -118,6 +164,7 @@ export const PrimaryQualificationFields: React.FC<PrimaryQualificationFieldsProp
   disabled = false,
   error,
   testIdPrefix = 'primary-qual',
+  optionalDetails = false,
 }) => {
   const showFieldErr = Boolean(error);
   return (
@@ -144,46 +191,61 @@ export const PrimaryQualificationFields: React.FC<PrimaryQualificationFieldsProp
 
         <div className="sm:col-span-4 flex flex-col gap-1">
           <label className="text-[11px] font-semibold text-text-muted">
-            التخصص / مجال الدراسة <span className="text-danger">*</span>
+            التخصص / مجال الدراسة{' '}
+            {optionalDetails ? (
+              <span className="font-normal">(اختياري)</span>
+            ) : (
+              <span className="text-danger">*</span>
+            )}
           </label>
           <input
             type="text"
-            required
+            required={!optionalDetails}
             disabled={disabled}
             data-testid={`${testIdPrefix}-specialization-input`}
             value={value.specialization}
             onChange={(e) => onChange({ ...value, specialization: e.target.value })}
             placeholder="مثال: هندسة القوى الكهربائية"
-            className={fieldClass(showFieldErr && !value.specialization.trim())}
+            className={fieldClass(showFieldErr && !optionalDetails && !value.specialization.trim())}
           />
         </div>
 
         <div className="sm:col-span-3 flex flex-col gap-1">
           <label className="text-[11px] font-semibold text-text-muted">
-            الجامعة / الجهة <span className="text-danger">*</span>
+            الجامعة / الجهة{' '}
+            {optionalDetails ? (
+              <span className="font-normal">(اختياري)</span>
+            ) : (
+              <span className="text-danger">*</span>
+            )}
           </label>
           <input
             type="text"
-            required
+            required={!optionalDetails}
             disabled={disabled}
             data-testid={`${testIdPrefix}-institution-input`}
             value={value.institution}
             onChange={(e) => onChange({ ...value, institution: e.target.value })}
             placeholder="مثال: جامعة القاهرة"
-            className={fieldClass(showFieldErr && !value.institution.trim())}
+            className={fieldClass(showFieldErr && !optionalDetails && !value.institution.trim())}
           />
         </div>
 
         <div className="sm:col-span-2 flex flex-col gap-1">
           <label className="text-[11px] font-semibold text-text-muted">
-            السنة <span className="text-danger">*</span>
+            السنة{' '}
+            {optionalDetails ? (
+              <span className="font-normal">(اختياري)</span>
+            ) : (
+              <span className="text-danger">*</span>
+            )}
           </label>
           <input
             type="text"
             inputMode="numeric"
             maxLength={4}
             dir="ltr"
-            required
+            required={!optionalDetails}
             disabled={disabled}
             data-testid={`${testIdPrefix}-year-input`}
             value={value.year}
@@ -191,7 +253,12 @@ export const PrimaryQualificationFields: React.FC<PrimaryQualificationFieldsProp
               onChange({ ...value, year: e.target.value.replace(/\D/g, '').slice(0, 4) })
             }
             placeholder="2020"
-            className={fieldClass(showFieldErr && !/^\d{4}$/.test(value.year.trim()), 'text-center')}
+            className={fieldClass(
+              showFieldErr &&
+                ((!optionalDetails && !/^\d{4}$/.test(value.year.trim())) ||
+                  (optionalDetails && Boolean(value.year.trim()) && !/^\d{4}$/.test(value.year.trim()))),
+              'text-center'
+            )}
           />
         </div>
       </div>

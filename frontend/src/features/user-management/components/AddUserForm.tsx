@@ -663,7 +663,7 @@ export const AddUserForm: React.FC<AddUserFormProps> = ({
               data-testid="add-user-phone-input"
               type="tel"
               inputMode="numeric"
-              maxLength={11}
+              maxLength={20}
               required
               disabled={isSubmitting}
               dir="ltr"

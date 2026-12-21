@@ -1638,9 +1638,15 @@ class AdminCourseVisibilityCatalogView(APIView):
             for j in JobTitle.objects.select_related("department").all().order_by("id")
         ]
 
-        catalog_titles = list(
-            LeadershipTitleCatalog.objects.filter(is_active=True).order_by("id").values_list("name_ar", flat=True)
-        )
+        from apps.organization.services.org_service import leadership_title_sort_key
+
+        catalog_titles = [
+            row.name_ar
+            for row in sorted(
+                LeadershipTitleCatalog.objects.filter(is_active=True).order_by("id"),
+                key=lambda r: leadership_title_sort_key(r.name_ar, r.id),
+            )
+        ]
         return success_response(
             {
                 "courses": courses_data,

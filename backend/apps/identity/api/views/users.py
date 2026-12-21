@@ -6,6 +6,7 @@ import secrets
 
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from django.core.validators import validate_email as django_validate_email
 from django.db import IntegrityError, transaction
 from django.db.models import Case, IntegerField, Q, Value, When
 from django.utils.dateparse import parse_date
@@ -45,9 +46,27 @@ def _safe_pk(value: object) -> int | None:
     return None
 
 
+_ARABIC_INDIC_DIGIT_TRANS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
+
 def _normalize_egypt_phone_to_e164(raw_phone: str) -> str:
-    """Convert 11-digit Egyptian mobile (01XXXXXXXXX) or 201... into canonical +201XXXXXXXXX."""
-    phone = normalize_phone_e164(raw_phone).replace(" ", "").replace("-", "")
+    """Convert 11-digit Egyptian mobile (01XXXXXXXXX), +201..., 201..., 00201..., or +20 01... into canonical +201XXXXXXXXX."""
+    translated = str(raw_phone or "").translate(_ARABIC_INDIC_DIGIT_TRANS)
+    phone = (
+        normalize_phone_e164(translated)
+        .replace(" ", "")
+        .replace("-", "")
+        .replace("(", "")
+        .replace(")", "")
+    )
+    if phone.startswith("+2001") and len(phone) == 14 and phone[1:].isdigit():
+        return f"+2{phone[3:]}"
+    if phone.startswith("002001") and len(phone) == 15 and phone.isdigit():
+        return f"+2{phone[4:]}"
+    if phone.startswith("00201") and len(phone) == 14 and phone.isdigit():
+        return f"+2{phone[3:]}"
+    if phone.startswith("2001") and len(phone) == 13 and phone.isdigit():
+        return f"+2{phone[2:]}"
     if phone.startswith("01") and len(phone) == 11 and phone.isdigit():
         return f"+2{phone}"
     if phone.startswith("201") and len(phone) == 12 and phone.isdigit():
@@ -97,6 +116,20 @@ def _assign_user_department_and_job(
             dept_obj, _ = OrganizationalDepartment.objects.get_or_create(
                 sector_id=sector_id,
                 name_ar=dept_name,
+            )
+
+    if dept_obj is None and sector_id is not None and not dept_name:
+        # Preserve the selected Sector by linking to its "غير محدد" fallback department
+        dept_obj = (
+            OrganizationalDepartment.objects.filter(sector_id=sector_id, name_ar="غير محدد")
+            .order_by("id")
+            .first()
+        )
+        if dept_obj is None:
+            dept_obj, _ = OrganizationalDepartment.objects.get_or_create(
+                sector_id=sector_id,
+                name_ar="غير محدد",
+                defaults={"name_en": "Unspecified", "is_active": True},
             )
 
     if dept_obj is None:
@@ -799,7 +832,23 @@ class AdminUserDeleteView(APIView):
 
         if "email" in data:
             raw_email = str(data.get("email") or "").strip()
-            target.email = raw_email or None
+            norm_email = normalize_email_optional(raw_email) if raw_email else None
+            if norm_email:
+                try:
+                    django_validate_email(norm_email)
+                except ValidationError:
+                    return error_response(
+                        "VALIDATION_ERROR",
+                        "يرجى إدخال بريد إلكتروني صحيح أو ترك الحقل فارغاً.",
+                        status.HTTP_400_BAD_REQUEST,
+                    )
+                if User.objects.filter(email=norm_email).exclude(pk=target.pk).exists():
+                    return error_response(
+                        "CONFLICT",
+                        "البريد الإلكتروني مسجل بالفعل لمستخدم آخر.",
+                        status.HTTP_409_CONFLICT,
+                    )
+            target.email = norm_email
 
         if "nationalId" in data or "national_id" in data:
             raw_nid = str(data.get("nationalId") or data.get("national_id") or "").strip()
@@ -824,7 +873,17 @@ class AdminUserDeleteView(APIView):
 
         if "serviceEndDate" in data or "service_end_date" in data:
             raw_end = str(data.get("serviceEndDate") or data.get("service_end_date") or "").strip()
-            target.service_end_date = parse_date(raw_end) if raw_end else None
+            if raw_end:
+                parsed_end = parse_date(raw_end)
+                if parsed_end is None:
+                    return error_response(
+                        "VALIDATION_ERROR",
+                        "تاريخ انتهاء الخدمة غير صالح.",
+                        status.HTTP_400_BAD_REQUEST,
+                    )
+                target.service_end_date = parsed_end
+            else:
+                target.service_end_date = None
 
         if "address" in data:
             addr = str(data.get("address") or "").strip()
@@ -888,8 +947,10 @@ class AdminUserDeleteView(APIView):
                     else bool(raw_temp)
                 )
             if "metroLineId" in data or "metro_line_id" in data:
-                raw_line = data.get("metroLineId") or data.get("metro_line_id")
-                if raw_line is not None and raw_line != "":
+                raw_line = data.get("metroLineId") if "metroLineId" in data else data.get("metro_line_id")
+                if raw_line is None or raw_line == "":
+                    target.metro_line = None
+                else:
                     line_id = _safe_pk(raw_line)
                     line_obj = MetroLine.objects.filter(pk=line_id).first() if line_id is not None else None
                     if line_obj is None:
