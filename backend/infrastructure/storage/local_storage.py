@@ -173,10 +173,24 @@ class LocalMediaStorage:
             raise
 
     def delete_stored_file(self, storage_key: str) -> None:
-        """Physically delete an unreferenced file after dependency checks pass."""
+        """Physically delete an unreferenced file and prune empty parent subdirectories under MEDIA_ROOT."""
         target = self.resolve_safe_path(storage_key)
         if target.exists():
             target.unlink()
+        self.prune_empty_parents(target.parent)
+
+    def prune_empty_parents(self, directory: Path) -> None:
+        """Remove empty directories walking upward until reaching MEDIA_ROOT (never removes MEDIA_ROOT itself)."""
+        current = directory.resolve()
+        while current != self.root and self.root in current.parents:
+            try:
+                if current.is_dir() and not any(current.iterdir()):
+                    current.rmdir()
+                    current = current.parent
+                else:
+                    break
+            except OSError:
+                break
 
     def open_range_stream(
         self,

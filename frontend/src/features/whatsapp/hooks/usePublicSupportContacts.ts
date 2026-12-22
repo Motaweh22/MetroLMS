@@ -40,6 +40,17 @@ export function usePublicSupportContacts(
     fetchContacts();
   }, [fetchContacts]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleUserUpdated = () => {
+      void fetchContacts();
+    };
+    window.addEventListener('metrolms:user-updated', handleUserUpdated);
+    return () => {
+      window.removeEventListener('metrolms:user-updated', handleUserUpdated);
+    };
+  }, [fetchContacts]);
+
   return {
     contacts,
     count: contacts.length,

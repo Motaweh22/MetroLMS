@@ -530,3 +530,102 @@ def authorize_stream_reference(actor: User, ref: MediaContentReference) -> None:
                 if not is_course_visible_to_trainee(actor, course):
                     raise MediaDomainError("PERMISSION_DENIED", "غير مصرح لك بالوصول إلى محتوى هذا المقرر.", 403)
 
+
+def purge_unreferenced_media_for_course(
+    course_id: int,
+    *,
+    extra_asset_ids: list[int] | None = None,
+    prune_superseded_versions: bool = False,
+    cleanup_orphan_disk_files: bool = True,
+    storage: LocalMediaStorage | None = None,
+) -> tuple[int, int]:
+    """Delete unreferenced MediaAsset rows, physical files, and empty chapter/course folders for a course.
+
+    - When `prune_superseded_versions=True`, detaches/deletes `MediaContentReference` rows belonging to
+      superseded older `PublishedCourseVersion` snapshots (preserving the latest published version,
+      the current draft, and all enrollments/progress/certificates/grades).
+    - Also cleans up orphaned `MediaAsset` rows under `courses/course_<id>/` that were uploaded before
+      a chapter/lesson was removed prior to saving, plus stale physical files on disk with no DB record.
+    """
+    import time
+
+    store = storage or LocalMediaStorage()
+    prefix = f"courses/course_{int(course_id)}/"
+    candidate_ids: set[int] = set(extra_asset_ids or [])
+
+    if prune_superseded_versions:
+        latest_pub = (
+            PublishedCourseVersion.objects.filter(course_id=course_id)
+            .order_by("-version_number", "-id")
+            .only("id")
+            .first()
+        )
+        if latest_pub is not None:
+            superseded_refs = MediaContentReference.objects.filter(
+                published_version__course_id=course_id,
+            ).exclude(published_version_id=latest_pub.id)
+            candidate_ids.update(superseded_refs.values_list("media_asset_id", flat=True))
+            superseded_refs.delete()
+
+    # Include any MediaAsset uploaded under this course's folder (catches uploads deleted before draft save)
+    candidate_ids.update(
+        MediaAsset.objects.filter(storage_key__startswith=prefix).values_list("id", flat=True)
+    )
+
+    purged_count = 0
+    freed_bytes = 0
+    for asset_id in candidate_ids:
+        if MediaContentReference.objects.filter(media_asset_id=asset_id).exists():
+            continue
+        asset = MediaAsset.objects.filter(pk=asset_id).first()
+        if asset is None:
+            continue
+        storage_key = asset.storage_key
+        size_bytes = int(asset.size_bytes or 0)
+        asset.delete()
+        try:
+            store.delete_stored_file(storage_key)
+        except Exception:
+            pass
+        purged_count += 1
+        freed_bytes += size_bytes
+
+    if cleanup_orphan_disk_files:
+        course_dir = (store.root / "courses" / f"course_{int(course_id)}").resolve()
+        if course_dir.is_dir() and store.root in course_dir.parents:
+            known_keys = set(
+                MediaAsset.objects.filter(storage_key__startswith=prefix).values_list("storage_key", flat=True)
+            )
+            now_ts = time.time()
+            for file_path in list(course_dir.rglob("*")):
+                if not file_path.is_file():
+                    continue
+                try:
+                    rel_key = file_path.relative_to(store.root).as_posix()
+                except ValueError:
+                    continue
+                if rel_key in known_keys:
+                    continue
+                # Skip very recently modified files (< 60s) to avoid racing with an active upload
+                try:
+                    st = file_path.stat()
+                    if now_ts - st.st_mtime < 60:
+                        continue
+                    file_size = int(st.st_size)
+                    file_path.unlink()
+                    store.prune_empty_parents(file_path.parent)
+                    purged_count += 1
+                    freed_bytes += file_size
+                except OSError:
+                    continue
+            # Prune any remaining empty chapter_* or course_* directories
+            for sub_dir in sorted(
+                (p for p in course_dir.rglob("*") if p.is_dir()),
+                key=lambda p: len(p.parts),
+                reverse=True,
+            ):
+                store.prune_empty_parents(sub_dir)
+            store.prune_empty_parents(course_dir)
+
+    return purged_count, freed_bytes
+

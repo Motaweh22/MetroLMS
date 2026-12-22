@@ -470,6 +470,9 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
         payload.password = newPassword;
       }
       await userManagementApi.updateUser(user.id, payload as Partial<CreateUserRequestDTO>);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('metrolms:user-updated', { detail: { userId: String(user.id) } }));
+      }
       onSuccess(name.trim());
       onClose();
     } catch (err: unknown) {

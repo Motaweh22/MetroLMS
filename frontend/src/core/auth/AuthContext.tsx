@@ -1781,6 +1781,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [emergencyProof, snapshotRevision, verifiedSnapshotRevision, verifiedSnapshotDigest]);
 
+  // Keep current authenticated user's profile fields (name, employeeNumber, jobTitle, department, sector, leadershipTitle)
+  // synchronized immediately when edited via EditUserModal without requiring a full reload.
+  useEffect(() => {
+    if (typeof window === 'undefined' || !user || isIsolatedSession) return;
+    const handleUserUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ userId?: string }>).detail;
+      if (detail?.userId && String(detail.userId) !== String(user.id)) return;
+      const capturedEpoch = getCurrentSessionEpoch();
+      authApi
+        .getCurrentUser()
+        .then((res) => {
+          if (res?.user && getCurrentSessionEpoch() === capturedEpoch) {
+            setUser(res.user);
+          }
+        })
+        .catch(() => {
+          // Ignore transient refresh failures; next navigation/reload will revalidate
+        });
+    };
+    window.addEventListener('metrolms:user-updated', handleUserUpdated);
+    return () => {
+      window.removeEventListener('metrolms:user-updated', handleUserUpdated);
+    };
+  }, [user, isIsolatedSession]);
+
   const activeEmergencyProof = isEmergencyState ? emergencyProof : null;
 
   const value: AuthContextValue = {

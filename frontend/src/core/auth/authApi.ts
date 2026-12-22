@@ -19,6 +19,10 @@ function normalizeUserDto(raw: Record<string, unknown>): User {
     department: String(raw.department ?? ''),
     jobTitle: String(raw.jobTitle ?? ''),
     initials,
+    employeeNumber: typeof raw.employeeNumber === 'string' ? raw.employeeNumber.trim() : '',
+    sector: typeof raw.sector === 'string' ? raw.sector.trim() : '',
+    leadershipTitle: typeof raw.leadershipTitle === 'string' ? raw.leadershipTitle.trim() : '',
+    phoneE164: typeof raw.phoneE164 === 'string' ? raw.phoneE164.trim() : '',
   };
 }
 

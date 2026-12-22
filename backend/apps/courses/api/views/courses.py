@@ -420,7 +420,7 @@ class LecturerCourseDetailView(APIView):
 
             course_title = course.title
             Course.objects.filter(pk=course.pk).delete()
-            _purge_unreferenced_course_media(asset_ids)
+            _purge_unreferenced_course_media(asset_ids, course_id=course_id)
             from apps.communications.services.communications_service import (
                 resolve_comment_report_notifications,
                 resolve_pending_course_review_notifications,
@@ -446,8 +446,21 @@ class LecturerCourseDetailView(APIView):
         return success_response({"deleted": True, "message": "تم حذف الدورة التدريبية بنجاح."})
 
 
-def _purge_unreferenced_course_media(asset_ids: list[int]) -> tuple[int, int]:
-    """Delete unreferenced MediaAsset records and stored files after course deletion/purge."""
+def _purge_unreferenced_course_media(
+    asset_ids: list[int],
+    *,
+    course_id: int | None = None,
+    prune_superseded_versions: bool = False,
+) -> tuple[int, int]:
+    """Delete unreferenced MediaAsset records, stored files, and empty folders after course/chapter deletion."""
+    if course_id is not None:
+        from apps.media.services.media_service import purge_unreferenced_media_for_course
+
+        return purge_unreferenced_media_for_course(
+            course_id,
+            extra_asset_ids=asset_ids,
+            prune_superseded_versions=prune_superseded_versions,
+        )
     if not asset_ids:
         return 0, 0
     from apps.media.models import MediaAsset, MediaContentReference
@@ -504,7 +517,7 @@ class CoursePurgeAndArchiveView(APIView):
                 MediaContentReference.objects.filter(draft_pub_q).values_list("media_asset_id", flat=True)
             )
             MediaContentReference.objects.filter(draft_pub_q).delete()
-            purged_count, freed_bytes = _purge_unreferenced_course_media(asset_ids)
+            purged_count, freed_bytes = _purge_unreferenced_course_media(asset_ids, course_id=course_id)
 
             record_audit_log(
                 action="course.purged_and_archived",
@@ -586,7 +599,7 @@ class LecturerCourseDraftView(APIView):
                 if request.data.get("coverColor") is not None
                 else None,
             )
-            _purge_unreferenced_course_media(previous_draft_asset_ids)
+            _purge_unreferenced_course_media(previous_draft_asset_ids, course_id=course.id)
             update_fields = ["updated_at"]
             if course.lifecycle_status == "Draft":
                 course.title = draft.title_snapshot

@@ -274,8 +274,12 @@ export function useWhatsAppContacts(config: WhatsAppContextConfig): UseWhatsAppC
       user: user
         ? {
             id: canonicalId || user.id,
+            employeeNumber: user.employeeNumber,
             name: user.name,
             jobTitle: user.jobTitle,
+            department: user.department,
+            sector: user.sector,
+            leadershipTitle: user.leadershipTitle,
           }
         : null,
       courseTitle: config.course?.title,

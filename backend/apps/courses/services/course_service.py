@@ -660,8 +660,19 @@ def decide_course_review(
         details_snapshot={"courseId": course.id, "versionNumber": pub_ver.version_number},
     )
     course_id = course.id
+    transaction.on_commit(lambda: _cleanup_superseded_media_on_publish(course_id))
     transaction.on_commit(lambda: _notify_eligible_trainees_on_publish_by_id(course_id))
     return submission, pub_ver
+
+
+def _cleanup_superseded_media_on_publish(course_id: int) -> tuple[int, int]:
+    """Purge media files from superseded published versions that are no longer in the latest version or draft."""
+    from apps.media.services.media_service import purge_unreferenced_media_for_course
+
+    return purge_unreferenced_media_for_course(
+        course_id,
+        prune_superseded_versions=True,
+    )
 
 
 def _notify_eligible_trainees_on_publish_by_id(course_id: int) -> int:

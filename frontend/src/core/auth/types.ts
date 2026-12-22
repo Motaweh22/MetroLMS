@@ -24,6 +24,10 @@ export interface User {
   department: string;
   jobTitle: string;
   initials: string;
+  employeeNumber?: string;
+  sector?: string;
+  leadershipTitle?: string;
+  phoneE164?: string;
   isTemporary?: boolean;
   age?: number | null;
 }

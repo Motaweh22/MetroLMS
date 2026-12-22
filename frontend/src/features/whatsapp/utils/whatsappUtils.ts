@@ -85,32 +85,59 @@ export function buildWhatsAppUrl(cleanPhone: string, message: string): string {
 export interface ContextMessageParams {
   user?: {
     id?: string;
+    employeeNumber?: string;
     name?: string;
     jobTitle?: string;
+    department?: string;
+    sector?: string;
+    leadershipTitle?: string;
   } | null;
   courseTitle?: string;
   groupName?: string;
 }
 
+function buildUserIdentityPrefix(
+  user: NonNullable<ContextMessageParams['user']>,
+  defaultJobLabel: string
+): string {
+  const empId = (user.employeeNumber || '').trim() || (user.id || '').trim();
+  const job = (user.jobTitle || '').trim() || defaultJobLabel;
+  const parts = [`السلام عليكم، أنا ${user.name}، رقم الموظف ${empId}، وظيفتي ${job}`];
+  const leadership = (user.leadershipTitle || '').trim();
+  if (leadership) {
+    parts.push(`الصفة القيادية: ${leadership}`);
+  }
+  const dept = (user.department || '').trim();
+  if (dept && dept !== 'غير محدد') {
+    parts.push(`الإدارة: ${dept}`);
+  }
+  const sector = (user.sector || '').trim();
+  if (sector) {
+    parts.push(`القطاع: ${sector}`);
+  }
+  return `${parts.join('، ')}.`;
+}
+
 /**
  * Constructs verified Arabic prefilled inquiry copy matching legacy LMS templates.
- * 
+ *
  * Invariants:
  * - Login context NEVER fabricates user identity or ID.
- * - Authenticated contexts include user name, ID, and jobTitle.
+ * - Authenticated contexts include user name, HR employee number (or ID fallback),
+ *   jobTitle, and any current organizational details (leadershipTitle, department, sector).
  */
 export function buildContextMessage(
   context: WhatsAppContactContextType | WhatsAppSupportScenario,
   params: ContextMessageParams
 ): string {
   const { user, courseTitle, groupName } = params;
-  const hasUserIdentity = Boolean(user && user.name && user.id);
+  const hasUserIdentity = Boolean(user && user.name && (user.employeeNumber || user.id));
 
   switch (context) {
     case 'course': {
       const title = courseTitle ? courseTitle.trim() : 'المقرر التدريبي';
       if (hasUserIdentity) {
-        return `السلام عليكم، أنا ${user!.name}، رقم الموظف ${user!.id}، وظيفتي ${user!.jobTitle || 'موظف'}. لدي استفسار بخصوص كورس: ${title}`;
+        return `${buildUserIdentityPrefix(user!, 'موظف')} لدي استفسار بخصوص كورس: ${title}`;
       }
       return `السلام عليكم، لدي استفسار بخصوص كورس: ${title}`;
     }
@@ -118,7 +145,7 @@ export function buildContextMessage(
     case 'group': {
       const name = groupName ? groupName.trim() : 'مجموعة التدريب';
       if (hasUserIdentity) {
-        return `السلام عليكم، أنا ${user!.name}، رقم الموظف ${user!.id}، وظيفتي ${user!.jobTitle || 'متدرب'}. لدي استفسار بخصوص مجموعة التدريب: ${name}`;
+        return `${buildUserIdentityPrefix(user!, 'متدرب')} لدي استفسار بخصوص مجموعة التدريب: ${name}`;
       }
       return `السلام عليكم، لدي استفسار بخصوص مجموعة التدريب: ${name}`;
     }
@@ -130,7 +157,7 @@ export function buildContextMessage(
 
     case 'technical_support': {
       if (hasUserIdentity) {
-        return `السلام عليكم، أنا ${user!.name}، رقم الموظف ${user!.id}، وظيفتي ${user!.jobTitle || 'موظف'}. أحتاج إلى مساعدة فنية بخصوص منصة التدريب الإلكتروني.`;
+        return `${buildUserIdentityPrefix(user!, 'موظف')} أحتاج إلى مساعدة فنية بخصوص منصة التدريب الإلكتروني.`;
       }
       return 'السلام عليكم، أواجه مشكلة فنية في منصة التدريب الإلكتروني وأحتاج إلى مساعدة.';
     }
@@ -146,7 +173,7 @@ export function buildContextMessage(
     case 'general':
     default: {
       if (hasUserIdentity) {
-        return `السلام عليكم، أنا ${user!.name}، رقم الموظف ${user!.id}، وظيفتي ${user!.jobTitle || 'موظف'}. أحتاج إلى مساعدة بالمنصة.`;
+        return `${buildUserIdentityPrefix(user!, 'موظف')} أحتاج إلى مساعدة بالمنصة.`;
       }
       return 'السلام عليكم، أحتاج إلى مساعدة بخصوص منصة تدريب مترو الأنفاق.';
     }

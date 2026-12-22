@@ -36,8 +36,69 @@ class AuthenticatedUserSerializer(serializers.ModelSerializer):
     nameEn = serializers.CharField(source="full_name_en", read_only=True, allow_null=True)
     employeeNumber = serializers.CharField(source="employee_number", read_only=True, allow_null=True)
     metroLineId = serializers.IntegerField(source="metro_line_id", read_only=True)
+    leadershipTitle = serializers.CharField(source="leadership_title", read_only=True, allow_null=True)
+    department = serializers.SerializerMethodField()
+    jobTitle = serializers.SerializerMethodField()
+    sector = serializers.SerializerMethodField()
+
+    def _get_org_tuple(self, obj: User) -> tuple[str, str, str]:
+        cache_attr = "_auth_serializer_org_cache"
+        cached = getattr(obj, cache_attr, None)
+        if cached is not None:
+            return cached
+        from apps.organization.models import UserJobTitle, UserOrganizationalDepartment
+
+        job_link = (
+            UserJobTitle.objects.filter(user=obj)
+            .select_related("job_title", "department", "department__sector")
+            .order_by("id")
+            .first()
+        )
+        dept_obj = job_link.department if job_link and job_link.department else None
+        if dept_obj is None:
+            dept_link = (
+                UserOrganizationalDepartment.objects.filter(user=obj)
+                .select_related("department", "department__sector")
+                .order_by("id")
+                .first()
+            )
+            dept_obj = dept_link.department if dept_link and dept_link.department else None
+        is_external = getattr(obj, "registration_type", "internal_employee") == "external_training"
+        sector_name = (
+            "متدرب خارجي"
+            if is_external
+            else (dept_obj.sector.name_ar if dept_obj and dept_obj.sector else "")
+        )
+        dept_name = "" if is_external else (dept_obj.name_ar if dept_obj else "")
+        job_name = "" if is_external else (job_link.job_title.name_ar if job_link and job_link.job_title else "")
+        result = (dept_name, job_name, sector_name)
+        setattr(obj, cache_attr, result)
+        return result
+
+    def get_department(self, obj: User) -> str:
+        return self._get_org_tuple(obj)[0]
+
+    def get_jobTitle(self, obj: User) -> str:
+        return self._get_org_tuple(obj)[1]
+
+    def get_sector(self, obj: User) -> str:
+        return self._get_org_tuple(obj)[2]
 
     class Meta:
         model = User
-        fields = ["id", "phoneE164", "role", "status", "fullName", "nameEn", "email", "employeeNumber", "metroLineId"]
+        fields = [
+            "id",
+            "phoneE164",
+            "role",
+            "status",
+            "fullName",
+            "nameEn",
+            "email",
+            "employeeNumber",
+            "metroLineId",
+            "leadershipTitle",
+            "department",
+            "jobTitle",
+            "sector",
+        ]
 

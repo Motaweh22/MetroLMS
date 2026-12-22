@@ -328,8 +328,22 @@ class PublicSupportContactsView(APIView):
             .exclude(user__role_id="developer")
             .order_by("id")
         )
+        from apps.organization.models import UserJobTitle
+
+        rows_list = list(rows)
+        user_ids = [r.user_id for r in rows_list]
+        job_by_uid: dict[int, str] = {}
+        if user_ids:
+            for uj in (
+                UserJobTitle.objects.filter(user_id__in=user_ids)
+                .select_related("job_title")
+                .order_by("id")
+            ):
+                if uj.user_id not in job_by_uid and uj.job_title:
+                    job_by_uid[uj.user_id] = uj.job_title.name_ar
+
         contacts = []
-        for row in rows:
+        for row in rows_list:
             u = row.user
             digits = u.phone_e164.lstrip("+")
             contacts.append(
@@ -337,6 +351,7 @@ class PublicSupportContactsView(APIView):
                     "id": str(row.id),
                     "userId": str(u.id),
                     "name": u.full_name,
+                    "jobTitle": job_by_uid.get(u.id, ""),
                     "number": digits,
                     "displayNumber": u.phone_e164,
                     "avatarInitial": u.full_name[:1] if u.full_name else "د",
