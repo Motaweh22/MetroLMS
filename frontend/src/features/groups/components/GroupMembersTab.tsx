@@ -51,6 +51,8 @@ export const GroupMembersTab: React.FC<GroupMembersTabProps> = ({
   const [membersLoading, setMembersLoading] = useState(true);
   const [membersError, setMembersError] = useState<string | null>(null);
   const [memberSearch, setMemberSearch] = useState('');
+  const [membersPage, setMembersPage] = useState(1);
+  const [membersPageSize, setMembersPageSize] = useState<number>(25);
 
   // Join Requests state
   const [requests, setRequests] = useState<GroupJoinRequest[]>([]);
@@ -128,6 +130,17 @@ export const GroupMembersTab: React.FC<GroupMembersTabProps> = ({
         (m.userId || '').toLowerCase().includes(q)
     );
   }, [members, memberSearch]);
+
+  useEffect(() => {
+    setMembersPage(1);
+  }, [memberSearch, membersPageSize]);
+
+  const membersTotalPages = Math.max(1, Math.ceil(filteredMembers.length / membersPageSize));
+  const safeMembersPage = Math.min(membersPage, membersTotalPages);
+  const paginatedMembers = useMemo(() => {
+    const start = (safeMembersPage - 1) * membersPageSize;
+    return filteredMembers.slice(start, start + membersPageSize);
+  }, [filteredMembers, safeMembersPage, membersPageSize]);
 
   // Filtered requests by status
   const filteredRequests = useMemo(() => {
@@ -465,7 +478,7 @@ export const GroupMembersTab: React.FC<GroupMembersTabProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/60">
-                    {filteredMembers.map((member) => (
+                    {paginatedMembers.map((member) => (
                       <tr
                         key={member.userId}
                         className="hover:bg-neutral-light/40 transition-colors"
@@ -541,6 +554,50 @@ export const GroupMembersTab: React.FC<GroupMembersTabProps> = ({
                   </tbody>
                 </table>
               </div>
+              {filteredMembers.length > 0 && (
+                <div
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-bg border-t border-border text-xs text-text-muted"
+                  data-testid="group-members-pagination"
+                >
+                  <div>
+                    إجمالي المتدربين: <strong className="text-text">{filteredMembers.length}</strong> — صفحة{' '}
+                    <strong className="text-text">{safeMembersPage}</strong> من{' '}
+                    <strong className="text-text">{membersTotalPages}</strong>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label className="flex items-center gap-1.5">
+                      <span>صفوف/صفحة:</span>
+                      <select
+                        value={membersPageSize}
+                        onChange={(e) => setMembersPageSize(Number(e.target.value))}
+                        className="bg-surface border border-border rounded-md px-2 py-1 text-xs text-text"
+                      >
+                        <option value={25}>25</option>
+                        <option value={50}>50</option>
+                        <option value={100}>100</option>
+                      </select>
+                    </label>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={safeMembersPage <= 1}
+                      onClick={() => setMembersPage((p) => Math.max(1, p - 1))}
+                    >
+                      السابق
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={safeMembersPage >= membersTotalPages}
+                      onClick={() => setMembersPage((p) => Math.min(membersTotalPages, p + 1))}
+                    >
+                      التالي
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

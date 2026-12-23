@@ -37,7 +37,12 @@ export const GroupDetailPage: React.FC = () => {
   const [isInstructorsModalOpen, setIsInstructorsModalOpen] = useState(false);
   const [isMembersModalOpen, setIsMembersModalOpen] = useState(false);
   const [membersSearchQuery, setMembersSearchQuery] = useState('');
+  const [visibleMembersCount, setVisibleMembersCount] = useState(25);
   const [isManageAssistantsOpen, setIsManageAssistantsOpen] = useState(false);
+
+  useEffect(() => {
+    setVisibleMembersCount(25);
+  }, [isMembersModalOpen, membersSearchQuery]);
 
   const isOutOfScope = Boolean(
     previewRole === 'assistant_lecturer' &&
@@ -806,50 +811,69 @@ export const GroupDetailPage: React.FC = () => {
               );
             }
 
+            const visibleMembers = filteredMembers.slice(0, visibleMembersCount);
+            const hasMoreMembers = visibleMembers.length < filteredMembers.length;
+
             return (
-              <div className="divide-y divide-border/70 border border-border rounded-xl overflow-hidden max-h-[55vh] overflow-y-auto">
-                {filteredMembers.map((member, idx) => (
-                  <div
-                    key={member.userId}
-                    className="p-3 bg-surface hover:bg-bg/50 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                    data-testid={`group-member-row-${member.userId}`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span className="w-8 h-8 rounded-full bg-primary/10 text-primary font-bold text-xs flex items-center justify-center shrink-0">
-                        {idx + 1}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="font-bold text-sm text-text-heading flex items-center gap-1.5 min-w-0">
-                          <span className="truncate">{member.userName}</span>
-                          <TemporaryBadge isTemporary={member.isTemporary} />
-                        </div>
-                        <div className="text-[11px] text-text-muted flex flex-wrap items-center gap-2 mt-0.5">
-                          {canViewPeerContactAndProgress && (member.phone || member.email) && (
-                            <span dir="ltr">{member.phone || member.email}</span>
-                          )}
-                          {member.department && <span>· {member.department}</span>}
-                          {member.jobTitle && <span>· {member.jobTitle}</span>}
+              <div className="border border-border rounded-xl overflow-hidden">
+                <div
+                  className="divide-y divide-border/70 max-h-[55vh] overflow-y-auto overflow-x-hidden"
+                  onScroll={(e) => {
+                    if (!hasMoreMembers) return;
+                    const el = e.currentTarget;
+                    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 60) {
+                      setVisibleMembersCount((prev) => Math.min(filteredMembers.length, prev + 25));
+                    }
+                  }}
+                >
+                  {visibleMembers.map((member, idx) => (
+                    <div
+                      key={member.userId}
+                      className="p-3 bg-surface hover:bg-bg/50 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                      data-testid={`group-member-row-${member.userId}`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="w-8 h-8 rounded-full bg-primary/10 text-primary font-bold text-xs flex items-center justify-center shrink-0">
+                          {idx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="font-bold text-sm text-text-heading flex items-center gap-1.5 min-w-0">
+                            <span className="truncate">{member.userName}</span>
+                            <TemporaryBadge isTemporary={member.isTemporary} />
+                          </div>
+                          <div className="text-[11px] text-text-muted flex flex-wrap items-center gap-2 mt-0.5">
+                            {canViewPeerContactAndProgress && (member.phone || member.email) && (
+                              <span dir="ltr">{member.phone || member.email}</span>
+                            )}
+                            {member.department && <span>· {member.department}</span>}
+                            {member.jobTitle && <span>· {member.jobTitle}</span>}
+                          </div>
                         </div>
                       </div>
-                    </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      {(canViewPeerContactAndProgress ||
-                        member.userId.toLowerCase() === (user?.id || '').toLowerCase()) && (
-                        <Badge variant={member.programPercent >= 100 ? 'success' : 'neutral'} size="sm">
-                          الإنجاز: {member.programPercent}%
-                        </Badge>
-                      )}
-                      {isOperationalStaff && (
-                        <Link to={`/users/${encodeURIComponent(member.userId)}`}>
-                          <Button variant="outline" size="sm" className="text-xs">
-                            الملف
-                          </Button>
-                        </Link>
-                      )}
+                      <div className="flex items-center gap-2 shrink-0">
+                        {(canViewPeerContactAndProgress ||
+                          member.userId.toLowerCase() === (user?.id || '').toLowerCase()) && (
+                          <Badge variant={member.programPercent >= 100 ? 'success' : 'neutral'} size="sm">
+                            الإنجاز: {member.programPercent}%
+                          </Badge>
+                        )}
+                        {isOperationalStaff && (
+                          <Link to={`/users/${encodeURIComponent(member.userId)}`}>
+                            <Button variant="outline" size="sm" className="text-xs">
+                              الملف
+                            </Button>
+                          </Link>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                  {hasMoreMembers && (
+                    <div className="p-2.5 text-center text-[11px] text-text-muted bg-bg/60">
+                      مرّر لأسفل لتحميل المزيد (معروض {visibleMembers.length} من أصل {filteredMembers.length})
+                    </div>
+                  )}
+                </div>
               </div>
             );
           })()}

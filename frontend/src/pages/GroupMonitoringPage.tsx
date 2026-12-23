@@ -75,6 +75,10 @@ export const GroupMonitoringPage: React.FC = () => {
   const [isSendingBulkNotify, setIsSendingBulkNotify] = useState<boolean>(false);
   const [notifyFeedback, setNotifyFeedback] = useState<string | null>(null);
   const [notifyError, setNotifyError] = useState<string | null>(null);
+  const [traineesPage, setTraineesPage] = useState<number>(1);
+  const [traineesPageSize, setTraineesPageSize] = useState<number>(25);
+  const [notifyPage, setNotifyPage] = useState<number>(1);
+  const [notifyPageSize, setNotifyPageSize] = useState<number>(25);
 
   // Enrollment Requests State
   const [requests, setRequests] = useState<GroupJoinRequest[]>([]);
@@ -1019,7 +1023,12 @@ export const GroupMonitoringPage: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/60">
-                    {filteredTrainees.map((trainee) => {
+                    {(() => {
+                      const totalPages = Math.max(1, Math.ceil(filteredTrainees.length / traineesPageSize));
+                      const safePage = Math.min(traineesPage, totalPages);
+                      const start = (safePage - 1) * traineesPageSize;
+                      return filteredTrainees.slice(start, start + traineesPageSize);
+                    })().map((trainee) => {
                       return (
                         <tr
                           key={trainee.userId}
@@ -1122,6 +1131,57 @@ export const GroupMonitoringPage: React.FC = () => {
                   </tbody>
                 </table>
               </div>
+              {filteredTrainees.length > 0 && (() => {
+                const totalPages = Math.max(1, Math.ceil(filteredTrainees.length / traineesPageSize));
+                const safePage = Math.min(traineesPage, totalPages);
+                return (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-bg border-t border-border text-xs text-text-muted"
+                    data-testid="monitoring-trainees-pagination"
+                  >
+                    <div>
+                      إجمالي المتدربين: <strong className="text-text">{filteredTrainees.length}</strong> — صفحة{' '}
+                      <strong className="text-text">{safePage}</strong> من{' '}
+                      <strong className="text-text">{totalPages}</strong>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <label className="flex items-center gap-1.5">
+                        <span>صفوف/صفحة:</span>
+                        <select
+                          value={traineesPageSize}
+                          onChange={(e) => {
+                            setTraineesPageSize(Number(e.target.value));
+                            setTraineesPage(1);
+                          }}
+                          className="bg-surface border border-border rounded-md px-2 py-1 text-xs text-text"
+                        >
+                          <option value={25}>25</option>
+                          <option value={50}>50</option>
+                          <option value={100}>100</option>
+                        </select>
+                      </label>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={safePage <= 1}
+                        onClick={() => setTraineesPage((p) => Math.max(1, p - 1))}
+                      >
+                        السابق
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={safePage >= totalPages}
+                        onClick={() => setTraineesPage((p) => Math.min(totalPages, p + 1))}
+                      >
+                        التالي
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
         </div>
@@ -1640,7 +1700,12 @@ export const GroupMonitoringPage: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {notificationTrainees.map((t) => {
+                    {(() => {
+                      const totalPages = Math.max(1, Math.ceil(notificationTrainees.length / notifyPageSize));
+                      const safePage = Math.min(notifyPage, totalPages);
+                      const start = (safePage - 1) * notifyPageSize;
+                      return notificationTrainees.slice(start, start + notifyPageSize);
+                    })().map((t) => {
                       const hasPhone = Boolean(t.phone && buildWhatsAppUrl(t.phone, 'test'));
                       const isNotified = Boolean(notifiedTraineeIds[t.userId]);
                       const isSending = sendingNotifyId === t.userId;
@@ -1710,6 +1775,57 @@ export const GroupMonitoringPage: React.FC = () => {
                   </tbody>
                 </table>
               </div>
+              {notificationTrainees.length > 0 && (() => {
+                const totalPages = Math.max(1, Math.ceil(notificationTrainees.length / notifyPageSize));
+                const safePage = Math.min(notifyPage, totalPages);
+                return (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-bg border-t border-border text-xs text-text-muted"
+                    data-testid="monitoring-notifications-pagination"
+                  >
+                    <div>
+                      إجمالي المتدربين: <strong className="text-text">{notificationTrainees.length}</strong> — صفحة{' '}
+                      <strong className="text-text">{safePage}</strong> من{' '}
+                      <strong className="text-text">{totalPages}</strong>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <label className="flex items-center gap-1.5">
+                        <span>صفوف/صفحة:</span>
+                        <select
+                          value={notifyPageSize}
+                          onChange={(e) => {
+                            setNotifyPageSize(Number(e.target.value));
+                            setNotifyPage(1);
+                          }}
+                          className="bg-surface border border-border rounded-md px-2 py-1 text-xs text-text"
+                        >
+                          <option value={25}>25</option>
+                          <option value={50}>50</option>
+                          <option value={100}>100</option>
+                        </select>
+                      </label>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={safePage <= 1}
+                        onClick={() => setNotifyPage((p) => Math.max(1, p - 1))}
+                      >
+                        السابق
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={safePage >= totalPages}
+                        onClick={() => setNotifyPage((p) => Math.min(totalPages, p + 1))}
+                      >
+                        التالي
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
         </div>
