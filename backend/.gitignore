@@ -1,6 +1,7 @@
 .env
 .env.*
 !.env.example
+!.env.linux.example
 __pycache__/
 *.py[cod]
 *$py.class

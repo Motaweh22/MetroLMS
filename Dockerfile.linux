@@ -1,0 +1,86 @@
+# MetroLMS Unified Ubuntu / Linux Container (Frontend + Backend on :8000)
+# Uses official Microsoft Container Registry (mcr.microsoft.com) base images
+# so builds work reliably behind enterprise proxies without Docker Hub rate limits.
+#
+# Usage:
+#   docker compose -f docker-compose.linux.yml up -d --build
+#   docker build -f Dockerfile.linux -t metrolms-app:linux .
+
+# ------------------------------------------------------------------------------
+# Stage 1: Build Production Frontend (frontend/dist)
+# ------------------------------------------------------------------------------
+FROM mcr.microsoft.com/azurelinux/base/nodejs:24.23 AS frontend-builder
+
+WORKDIR /build/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+
+COPY frontend/ ./
+ARG VITE_SHOW_TEST_CARDS=false
+ENV VITE_SHOW_TEST_CARDS=${VITE_SHOW_TEST_CARDS}
+RUN npx vite build
+
+# ------------------------------------------------------------------------------
+# Stage 2: Ubuntu 24.04 (Python 3.12) + ODBC Driver 18 + Waitress + WhiteNoise
+# ------------------------------------------------------------------------------
+FROM mcr.microsoft.com/mirror/docker/library/ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Install Python 3.12 + Microsoft ODBC Driver 18 for SQL Server + unixODBC + curl
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        gnupg \
+        python3 \
+        python3-venv \
+        unixodbc \
+        unixodbc-dev \
+    && curl -fsSL https://packages.microsoft.com/keys/microsoft.asc \
+        | gpg --dearmor -o /usr/share/keyrings/microsoft-prod.gpg \
+    && curl -fsSL https://packages.microsoft.com/config/ubuntu/24.04/prod.list \
+        -o /etc/apt/sources.list.d/mssql-release.list \
+    && sed -i 's|^deb \[arch=|deb [signed-by=/usr/share/keyrings/microsoft-prod.gpg arch=|' /etc/apt/sources.list.d/mssql-release.list \
+    && apt-get update \
+    && ACCEPT_EULA=Y apt-get install -y --no-install-recommends msodbcsql18 \
+    && apt-get purge -y --auto-remove gnupg \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create isolated Python 3.12 virtual environment
+RUN python3 -m venv /opt/venv
+ENV PATH="/opt/venv/bin:${PATH}"
+
+WORKDIR /app/backend
+
+COPY backend/requirements.txt backend/requirements-prod.txt ./
+RUN python -m pip install --no-cache-dir --upgrade pip \
+    && python -m pip install --no-cache-dir -r requirements-prod.txt \
+    && python -c "import pyodbc; drivers = pyodbc.drivers(); print('ODBC drivers:', drivers); assert 'ODBC Driver 18 for SQL Server' in drivers, f'Missing ODBC Driver 18: {drivers}'"
+
+COPY backend/ ./
+COPY data/MetroLMS_Platform_Import_Ready.xlsx /app/data/MetroLMS_Platform_Import_Ready.xlsx
+COPY --from=frontend-builder /build/frontend/dist /app/frontend/dist
+COPY docker/linux-entrypoint.sh /app/entrypoint.sh
+
+# Normalize CRLF -> LF (safe when built from Windows checkouts) and prepare directories
+RUN sed -i 's/\r$//' /app/entrypoint.sh \
+    && chmod +x /app/entrypoint.sh \
+    && mkdir -p /var/metrolms/media /app/backend/staticfiles \
+    && python manage.py collectstatic --noinput --settings=config.settings.base
+
+ENV PYTHONUNBUFFERED=1 \
+    DJANGO_SETTINGS_MODULE=config.settings.production \
+    METROLMS_SERVE_FRONTEND=True \
+    METROLMS_FRONTEND_DIST_DIR=/app/frontend/dist \
+    METROLMS_MEDIA_ROOT=/var/metrolms/media \
+    METROLMS_RUN_MIGRATIONS_ON_START=True \
+    METROLMS_AUTO_IMPORT_WORKFORCE=True \
+    METROLMS_AUTO_CREATE_DB=True
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8000/api/auth/csrf > /dev/null || exit 1
+
+ENTRYPOINT ["/app/entrypoint.sh"]

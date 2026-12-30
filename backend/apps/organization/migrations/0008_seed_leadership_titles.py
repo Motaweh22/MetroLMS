@@ -2,12 +2,13 @@
 from django.db import migrations
 
 DEFAULT_LEADERSHIP_TITLES = [
-    ("رئيس قطاع / رئيس إدارة مركزية", "Sector / Central Department Head"),
+    ("العضو المنتدب / رئيس مجلس الادارة", "Managing Director / Chairman"),
+    ("رئيس قطاع / مساعد رئيس الشركة", "Sector Head / Assistant Company Chairman"),
+    ("مدير عام تنفيذي", "Executive General Manager"),
     ("مدير عام", "General Manager"),
-    ("مدير إدارة", "Department Manager"),
-    ("رئيس قسم / رئيس وحدة", "Section / Unit Head"),
+    ("مدير إدارة / منسق ممتاز", "Department Manager / Senior Coordinator"),
+    ("رئيس قسم / منسق", "Section Head / Coordinator"),
     ("مشرف / رئيس وردية", "Supervisor / Shift Lead"),
-    ("قائد فريق / منسق", "Team Lead / Coordinator"),
 ]
 
 

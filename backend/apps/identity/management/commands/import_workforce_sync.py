@@ -10,8 +10,11 @@ from django.contrib.auth.hashers import make_password
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from apps.identity.models import User
+from django.utils import timezone
+
+from apps.identity.models import RolePolicy, User
 from apps.identity.models.entities import compute_age
+from shared.permissions import ROLE_DEFAULT_CAPABILITIES
 from apps.organization.models import (
     DepartmentJobTitle,
     HistoricalServiceTrainingRecord,
@@ -167,6 +170,18 @@ class Command(BaseCommand):
         self.stdout.write(
             f"[workforce-sync] Found {len(candidate_rows)} new national_id records to import (scanned={total_scanned})."
         )
+
+        # Ensure canonical RolePolicy rows exist on fresh databases before bulk-creating trainee accounts
+        now = timezone.now()
+        for role_key, caps in ROLE_DEFAULT_CAPABILITIES.items():
+            RolePolicy.objects.get_or_create(
+                role_key=role_key,
+                defaults={
+                    "default_capabilities_json": sorted(caps),
+                    "updated_at": now,
+                    "updated_by": "import_workforce_sync",
+                },
+            )
 
         password_hash = make_password(str(options.get("default_password") or "Metro@2027"))
 

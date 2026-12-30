@@ -1,0 +1,80 @@
+# MetroLMS Ubuntu / Linux Docker Compose (Unified App + SQL Server 2019 Linux Container)
+# Locks all IPs, network, volumes, ports, and restart policies permanently across reboots/updates.
+#
+# First-time setup on Ubuntu Server:
+#   1. cp backend/.env.linux.example backend/.env.linux   (then edit secrets & ALLOWED_HOSTS)
+#   2. sudo mkdir -p /srv/metrolms/media
+#   3. docker compose -f docker-compose.linux.yml up -d --build
+#
+# Updating from a saved .tar image (no settings ever need to be retyped):
+#   docker load -i metrolms-app-linux.tar
+#   docker compose -f docker-compose.linux.yml up -d --no-build
+
+services:
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2019-latest
+    container_name: metro-lms-db
+    restart: unless-stopped
+    env_file:
+      - "${METROLMS_DOCKER_ENV_FILE:-./backend/.env.linux}"
+    environment:
+      ACCEPT_EULA: "Y"
+    # Exposed on localhost only by default for local admin/backup tools; change MSSQL_HOST_BIND if needed
+    ports:
+      - "${MSSQL_HOST_BIND:-127.0.0.1:1433}:1433"
+    volumes:
+      # Named Docker volume avoids UID 10001 permission issues and persists across restarts/updates
+      - metrolms_mssql_data:/var/opt/mssql
+      - "${METROLMS_DB_BACKUP_DIR:-/srv/metrolms/backups}:/var/opt/mssql/backup"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/1433'"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 25s
+    networks:
+      lms_network:
+        ipv4_address: 172.20.0.20
+
+  metrolms:
+    image: metrolms-app:linux
+    build:
+      context: .
+      dockerfile: Dockerfile.linux
+      args:
+        VITE_SHOW_TEST_CARDS: "${VITE_SHOW_TEST_CARDS:-false}"
+    container_name: metro-lms
+    restart: unless-stopped
+    depends_on:
+      mssql:
+        condition: service_healthy
+    ports:
+      - "${METROLMS_DOCKER_BIND:-8000}:8000"
+    env_file:
+      - "${METROLMS_DOCKER_ENV_FILE:-./backend/.env.linux}"
+    environment:
+      DJANGO_SETTINGS_MODULE: "config.settings.production"
+      METROLMS_SERVE_FRONTEND: "True"
+      METROLMS_FRONTEND_DIST_DIR: "/app/frontend/dist"
+      METROLMS_MEDIA_ROOT: "/var/metrolms/media"
+      METROLMS_RUN_MIGRATIONS_ON_START: "True"
+      METROLMS_AUTO_IMPORT_WORKFORCE: "True"
+      METROLMS_AUTO_CREATE_DB: "True"
+    volumes:
+      - "${METROLMS_MEDIA_HOST_DIR:-/srv/metrolms/media}:/var/metrolms/media"
+    networks:
+      lms_network:
+        ipv4_address: 172.20.0.10
+
+volumes:
+  metrolms_mssql_data:
+    name: metrolms_mssql_data
+
+networks:
+  lms_network:
+    name: lms_network
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
+          gateway: 172.20.0.1
