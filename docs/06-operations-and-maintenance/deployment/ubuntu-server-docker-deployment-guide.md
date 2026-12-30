@@ -8,38 +8,48 @@
 
 ---
 
-## 1. Architecture Overview
+## 1. Architecture & Network Overview
 
 MetroLMS runs on Ubuntu Server as a self-contained, two-container Docker Compose stack managed by `docker-compose.linux.yml`. All base images are hosted on **Microsoft Container Registry (`mcr.microsoft.com`)**, eliminating Docker Hub rate limits and ensuring reliable builds inside enterprise proxy networks.
 
 | Component | Container Name | Image | Fixed IP (`lms_network`) | Ports | Persistent Storage |
 | --- | --- | --- | --- | --- | --- |
-| **Application (Frontend + Backend)** | `metro-lms` | `metrolms-app:linux` (built from `Dockerfile.linux`, ~436 MB) | `172.20.0.10` | `8000:8000` | `/srv/metrolms/media` → `/var/metrolms/media` |
+| **Application (Frontend + Backend)** | `metro-lms` | `metrolms-app:linux` (built from `Dockerfile.linux`, ~436 MB) | `172.20.0.10` | `8000:8000` (or `127.0.0.1:8000` behind Nginx HTTPS) | `/srv/metrolms/media` → `/var/metrolms/media` |
 | **Database (SQL Server 2019)** | `metro-lms-db` | `mcr.microsoft.com/mssql/server:2019-latest` | `172.20.0.20` | `127.0.0.1:1433:1433` | Named volume `metrolms_mssql_data` → `/var/opt/mssql` + `/srv/metrolms/backups` → `/var/opt/mssql/backup` |
 
-### Key Implementation Files
+### Key Deployment Files
 - `Dockerfile.linux` — Multi-stage build:
   - **Stage 1 (`frontend-builder`):** `mcr.microsoft.com/azurelinux/base/nodejs:24.23` builds the production React SPA (`frontend/dist`).
   - **Stage 2 (Runtime):** `mcr.microsoft.com/mirror/docker/library/ubuntu:24.04` with Python 3.12, Microsoft ODBC Driver 18 for SQL Server (`msodbcsql18`), `pyodbc`, `mssql-django`, Waitress WSGI (single-process, 16 threads), and WhiteNoise static serving.
 - `docker/linux-entrypoint.sh` — Startup orchestration script that waits for SQL Server readiness, creates the `MetroLMS` database on first boot, runs Django checks and migrations, imports workforce records idempotently, and launches Waitress.
-- `docker-compose.linux.yml` — Declarative definition locking fixed IPs, subnet (`172.20.0.0/16`), port bindings, healthchecks, volumes, and `restart: unless-stopped`.
+- `docker-compose.linux.yml` — Declarative definition locking the `lms_network` bridge (`172.20.0.0/16`, gateway `172.20.0.1`), static IPs (`172.20.0.10` & `172.20.0.20`), port bindings, healthchecks, volumes, and `restart: unless-stopped`.
 - `backend/.env.linux.example` — Environment variable template (copied to gitignored `backend/.env.linux` on the target server).
+
+### Inspecting Docker Network & Fixed IPs
+`docker-compose.linux.yml` creates and persists `lms_network` automatically on first launch. To inspect the network and container IPs at any time:
+```bash
+docker network ls
+docker network inspect lms_network
+docker network inspect lms_network --format '{{range .Containers}}{{.Name}} => {{.IPv4Address}}{{"\n"}}{{end}}'
+```
+
+> **Pre-Existing IT-Managed Network Note:** If an administrator already created `lms_network` manually with subnet `172.20.0.0/16` outside Compose, replace the `networks:` section at the bottom of `docker-compose.linux.yml` with `lms_network: { external: true }`.
 
 ---
 
 ## 2. Server Prerequisites
 
 - **OS:** Ubuntu Server 22.04 LTS or 24.04 LTS (64-bit x86_64)
-- **Minimum Hardware:** 4 vCPU, 8 GB RAM (SQL Server 2019 Linux requires at least 2 GB RAM), 50+ GB free disk space (plus space for course videos in `/srv/metrolms/media`)
+- **Minimum Hardware:** 4 vCPU, 8 GB RAM (SQL Server 2019 Linux requires at least 2 GB RAM), 50+ GB free disk space (plus storage for course videos in `/srv/metrolms/media`)
 - **Network Access:**
-  - Online deployment: outbound HTTPS access to `mcr.microsoft.com`, `packages.microsoft.com`, `archive.ubuntu.com`, `registry.npmjs.org`, and `pypi.org` (directly or via enterprise proxy).
-  - Offline / air-gapped deployment: pre-saved `.tar` image archives (`metrolms-app-linux.tar` and `mssql-2019-linux.tar`) transferred to the server.
+  - **Online deployment:** Outbound HTTPS access to `mcr.microsoft.com`, `packages.microsoft.com`, `archive.ubuntu.com`, `registry.npmjs.org`, and `pypi.org` (directly or via enterprise proxy).
+  - **Offline / air-gapped deployment:** Pre-saved `.tar` archives (`metrolms-app-linux.tar` and `mssql-2019-linux.tar`) transferred to the server.
 
 ---
 
-## 3. First-Time Setup on Ubuntu Server
+## 3. First-Time Installation & Startup
 
-### Step 1: Install Docker Engine and Enable Auto-Start on Reboot
+### Step 1: Install Docker Engine & Enable Auto-Start on Reboot
 Run once as a sudo-enabled user:
 
 ```bash
@@ -50,15 +60,13 @@ sudo usermod -aG docker "$USER"
 sudo systemctl enable --now docker
 ```
 
-Log out and log back in (or run `newgrp docker`) so your user can run `docker` without `sudo`.
-
-Verify Docker and Compose v2:
+Log out and log back in (or run `newgrp docker`), then verify:
 ```bash
 docker --version
 docker compose version
 ```
 
-> **Enterprise Proxy Note:** If the Ubuntu server reaches the internet through an HTTP proxy (e.g., `http://192.168.252.4:8080`), configure Docker's systemd drop-in before pulling images:
+> **Enterprise Proxy Note:** If the Ubuntu server accesses the internet through an HTTP proxy (e.g., `http://192.168.252.4:8080`), configure Docker's systemd drop-in before pulling images:
 > ```bash
 > sudo mkdir -p /etc/systemd/system/docker.service.d
 > sudo tee /etc/systemd/system/docker.service.d/http-proxy.conf >/dev/null <<'EOF'
@@ -71,9 +79,7 @@ docker compose version
 > sudo systemctl restart docker
 > ```
 
----
-
-### Step 2: Prepare Persistent Host Directories and Repository
+### Step 2: Prepare Persistent Host Directories & Clone Repository
 
 ```bash
 sudo mkdir -p /srv/metrolms/media /srv/metrolms/backups
@@ -85,8 +91,6 @@ cd /srv/MetroLMS
 ```
 
 > If you are migrating existing course videos/files from an older server, copy them into `/srv/metrolms/media` before launching the stack.
-
----
 
 ### Step 3: Create and Configure `backend/.env.linux`
 
@@ -101,7 +105,7 @@ nano backend/.env.linux
 Update these required settings in `backend/.env.linux`:
 
 1. **`DJANGO_SECRET_KEY`** — Paste the generated 50+ character random string (production settings reject weak/default keys).
-2. **`DJANGO_ALLOWED_HOSTS`** — Replace `<SERVER_IP>` with the server's LAN IP and/or hostname (wildcard `*` is prohibited in production):
+2. **`DJANGO_ALLOWED_HOSTS`** — Replace `<SERVER_IP>` with the server's LAN IP and/or domain (wildcard `*` is prohibited in production):
    ```dotenv
    DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,172.20.0.10,192.168.1.50
    ```
@@ -109,25 +113,20 @@ Update these required settings in `backend/.env.linux`:
    ```dotenv
    CSRF_TRUSTED_ORIGINS=http://localhost:8000,http://127.0.0.1:8000,http://192.168.1.50:8000
    ```
-4. **`DB_PASSWORD` and `SA_PASSWORD`** — Set both to the **exact same strong password** (at least 8 characters containing uppercase, lowercase, digits, and symbols):
+4. **`DB_PASSWORD` and `SA_PASSWORD`** — Set both to the **exact same strong password** (at least 8 characters with uppercase, lowercase, digits, and symbols):
    ```dotenv
    DB_PASSWORD=YourStrongSqlPassword#2026
    SA_PASSWORD=YourStrongSqlPassword#2026
    ```
-5. **HTTPS / Reverse Proxy (Optional):**
-   - For internal HTTP LAN access, leave `SESSION_COOKIE_SECURE=False` and `CSRF_COOKIE_SECURE=False`.
-   - When terminating TLS behind Nginx / Caddy / IIS, set `SESSION_COOKIE_SECURE=True`, `CSRF_COOKIE_SECURE=True`, `SECURE_HSTS_SECONDS=3600`, and list the proxy IP in `METROLMS_TRUSTED_PROXY_IPS`.
 
 Restrict file permissions on the secret env file:
 ```bash
 chmod 600 backend/.env.linux
 ```
 
----
-
 ### Step 4: Configure Host Firewall (UFW)
 
-If UFW is enabled on Ubuntu Server, allow inbound access on port `8000` (or your custom `METROLMS_DOCKER_BIND` port):
+For initial HTTP LAN verification, open port `8000` (when enabling HTTPS in Section 6, close `8000` and open `80` and `443` instead):
 
 ```bash
 sudo ufw allow 8000/tcp
@@ -136,11 +135,9 @@ sudo ufw status
 
 > Port `1433` for SQL Server is bound to `127.0.0.1:1433` by default and is **not** exposed to the external network.
 
----
+### Step 5: Launch the Stack
 
-### Step 5: Start the Stack
-
-#### Option A — Online Deployment (Server Has Internet/Proxy Access)
+#### Option A — Online Deployment (Server Has Internet / Proxy Access)
 ```bash
 cd /srv/MetroLMS
 docker compose -f docker-compose.linux.yml up -d --build
@@ -155,7 +152,7 @@ docker pull mcr.microsoft.com/mssql/server:2019-latest
 docker save -o mssql-2019-linux.tar mcr.microsoft.com/mssql/server:2019-latest
 ```
 
-Transfer both `.tar` files to the Ubuntu server, load them, and start Compose without building:
+Transfer both `.tar` files to the Ubuntu server, load them, and launch without building:
 ```bash
 docker load -i metrolms-app-linux.tar
 docker load -i mssql-2019-linux.tar
@@ -164,11 +161,9 @@ cd /srv/MetroLMS
 docker compose -f docker-compose.linux.yml up -d --no-build
 ```
 
----
+### Step 6: Verify Startup Health & Fixed IPs
 
-### Step 6: Verify First-Boot Initialization & What Gets Populated in SQL Server
-
-Follow the startup logs:
+Follow the startup logs until Waitress reports ready:
 ```bash
 docker logs -f metro-lms
 ```
@@ -178,7 +173,7 @@ Press `Ctrl + C` once you see:
 INFO waitress ... Serving on http://0.0.0.0:8000
 ```
 
-Verify container health and fixed IP assignments:
+Verify container health, fixed IP assignments, and API responsiveness:
 ```bash
 docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
 docker inspect metro-lms metro-lms-db --format "{{.Name}} => {{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"
@@ -192,7 +187,7 @@ Expected output:
 
 ---
 
-## 4. What Happens on First Boot (SQL Server Data Initialization)
+## 4. First-Boot SQL Server Initialization (What Data Is Seeded)
 
 On a brand-new empty SQL Server 2019 instance, `docker/linux-entrypoint.sh` executes a deterministic, idempotent 5-stage pipeline before serving HTTP traffic:
 
@@ -223,7 +218,7 @@ On a brand-new empty SQL Server 2019 instance, `docker/linux-entrypoint.sh` exec
    - **Job Titles & Org Assignments (`dbo.organization_jobtitle`, `dbo.organization_userorganizationaldepartment`, `dbo.organization_userjobtitle`, `dbo.organization_departmentjobtitle`):** 45 real job titles, 5,489 department links, and 5,489 job-title links (employees with a Sector but no specific General Department are linked to that Sector's `غير محدد` department so Sector membership is preserved).
    - **Historical Training Records (`dbo.organization_historicalservicetrainingrecord`):** 491 historical training records linked to their respective employees.
 
-> **Security Note:** Zero demo/test accounts (`01000000001`–`01000000006`) are ever seeded in production mode. Every restart after the initial boot completes in **under 5 seconds** without duplicating any rows.
+> **Security Note:** Zero demo/test accounts (`01000000001`–`01000000006`) are ever seeded in production mode. Every restart after initial boot completes in **under 5 seconds** without duplicating any rows.
 
 ---
 
@@ -239,7 +234,7 @@ docker exec metro-lms python manage.py shell --settings=config.settings.producti
   "from apps.identity.models import User; print(User.objects.filter(phone_e164='+201XXXXXXXXX').update(role_id='super_admin'))"
 ```
 
-A return value of `1` confirms the promotion. Open `http://<SERVER_IP>:8000`, sign in with that phone number and `Metro@2027`, and immediately update the password.
+A return value of `1` confirms the promotion. Open `http://<SERVER_IP>:8000` (or `https://<DOMAIN>` after Section 6), sign in with that phone number and `Metro@2027`, and immediately update the password.
 
 ### Optional: Temporary 6-Role Test Accounts (Staging Only)
 For pre-launch testing only, you may temporarily seed the 6 role test accounts (`01000000001`–`01000000006`, password `MetroTest@2026`):
@@ -255,7 +250,92 @@ docker exec metro-lms python manage.py seed_demo_roles --delete --settings=confi
 
 ---
 
-## 6. Database Connectivity & Relocation Scenarios
+## 6. Enabling HTTPS (Nginx Reverse Proxy + SSL/TLS)
+
+For production HTTPS, place **Nginx** on the Ubuntu host in front of `metro-lms`. Nginx terminates TLS (HTTPS on port `443`), redirects HTTP (`80`) to HTTPS, and proxies requests locally to `127.0.0.1:8000`. Django's `config/settings/production.py` already enforces `SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")` and `USE_X_FORWARDED_HOST = True`.
+
+### Step 1: Install Nginx & Configure SSL Reverse Proxy
+```bash
+sudo apt-get update && sudo apt-get install -y nginx
+```
+
+Create `/etc/nginx/sites-available/metrolms` (replace `lms.cairometro.gov.eg` and certificate paths with your actual domain and certificate files):
+```nginx
+server {
+    listen 80;
+    server_name lms.cairometro.gov.eg;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name lms.cairometro.gov.eg;
+
+    ssl_certificate     /etc/ssl/metrolms/fullchain.pem;
+    ssl_certificate_key /etc/ssl/metrolms/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers         HIGH:!aNULL:!MD5;
+
+    # Required for large course video uploads (up to 2 GB) & smooth HTTP 206 Range seeking
+    client_max_body_size    2150M;
+    proxy_read_timeout      600s;
+    proxy_send_timeout      600s;
+    proxy_request_buffering off;
+    proxy_buffering         off;
+
+    location / {
+        proxy_pass         http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header   Host              $http_host;
+        proxy_set_header   X-Real-IP         $remote_addr;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto https;
+    }
+}
+```
+
+> **SSL Certificate Options:**
+> - **Internal Corporate Network:** Place the signed certificate chain and private key issued by the organization's Internal CA in `/etc/ssl/metrolms/` (`chmod 600 privkey.pem`).
+> - **Public Domain:** Install Certbot (`sudo apt-get install -y certbot python3-certbot-nginx`) and run `sudo certbot --nginx -d lms.cairometro.gov.eg` for automatic issuance and renewal.
+
+Enable the site and reload Nginx:
+```bash
+sudo ln -sf /etc/nginx/sites-available/metrolms /etc/nginx/sites-enabled/metrolms
+sudo rm -f /etc/nginx/sites-enabled/default
+sudo nginx -t && sudo systemctl enable --now nginx && sudo systemctl reload nginx
+```
+
+### Step 2: Harden `backend/.env.linux` for HTTPS
+Update these keys in `backend/.env.linux`:
+```dotenv
+DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,172.20.0.10,lms.cairometro.gov.eg
+CSRF_TRUSTED_ORIGINS=https://lms.cairometro.gov.eg
+
+SESSION_COOKIE_SECURE=True
+CSRF_COOKIE_SECURE=True
+SECURE_SSL_REDIRECT=False
+SECURE_HSTS_SECONDS=3600
+METROLMS_TRUSTED_PROXY_IPS=127.0.0.1,172.20.0.1
+```
+
+> Keep `SECURE_SSL_REDIRECT=False` because Nginx already performs the `301` HTTP → HTTPS redirect. After verifying HTTPS works cleanly across all clients, you may ramp `SECURE_HSTS_SECONDS` from `3600` (1 hour) to `31536000` (1 year).
+
+### Step 3: Restrict Port `8000` to Localhost & Open `80`/`443`
+Lock `metro-lms` behind Nginx so clients cannot bypass TLS on port `8000`, and update UFW:
+```bash
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw delete allow 8000/tcp
+
+cd /srv/MetroLMS
+METROLMS_DOCKER_BIND=127.0.0.1:8000 docker compose -f docker-compose.linux.yml up -d
+```
+
+> To persist `METROLMS_DOCKER_BIND=127.0.0.1:8000` permanently across upgrades without passing it on the CLI, update the `ports:` entry in `docker-compose.linux.yml` to `- "127.0.0.1:8000:8000"`.
+
+---
+
+## 7. Database Connectivity & Relocation Scenarios
 
 ### Scenario A — Default Local SQL Server 2019 Container (Automatic)
 No manual database wiring is required. Both containers share `lms_network` (`172.20.0.0/16`), and `metro-lms` (`172.20.0.10`) connects automatically to `metro-lms-db` (`172.20.0.20:1433`) using `ODBC Driver 18 for SQL Server` with `DB_TRUST_SERVER_CERTIFICATE=True` from `backend/.env.linux`.
@@ -335,7 +415,7 @@ By default, `metro-lms-db` stores its `.mdf`/`.ldf` files in the Docker named vo
 
 ---
 
-## 7. Persistent Configuration, Reboots & Upgrades
+## 8. Persistent Operations, Reboots & Upgrades
 
 Because all container parameters are declared in `docker-compose.linux.yml` and Docker is enabled via `systemd`:
 
@@ -360,7 +440,7 @@ Because all container parameters are declared in `docker-compose.linux.yml` and 
 
 ---
 
-## 8. Backup, Restore & Maintenance
+## 9. Backup, Restore & Maintenance
 
 ### Database Backup (`.bak`)
 Backups written to `/var/opt/mssql/backup` inside `metro-lms-db` appear immediately on the host under `/srv/metrolms/backups`:
@@ -400,13 +480,14 @@ docker image prune -f
 
 ---
 
-## 9. Troubleshooting
+## 10. Troubleshooting
 
 | Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
 | `ImproperlyConfigured: DJANGO_SECRET_KEY ...` | Default or short secret key in `backend/.env.linux` | Generate a >=50-char random key and restart: `docker compose -f docker-compose.linux.yml up -d` |
-| `DisallowedHost` or HTTP 403 CSRF error on login | Missing server IP/origin in `backend/.env.linux` | Add the exact browser URL to `DJANGO_ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS`, then run `docker compose -f docker-compose.linux.yml up -d` |
-| Login succeeds then immediately redirects back to `/login` | `SESSION_COOKIE_SECURE=True` while accessing over plain `http://` | Set `SESSION_COOKIE_SECURE=False` and `CSRF_COOKIE_SECURE=False` for HTTP LAN, or serve over HTTPS |
+| `DisallowedHost` or HTTP 403 CSRF error on login | Missing domain/IP or wrong scheme (`http` vs `https`) in `backend/.env.linux` | Add the exact browser origin to `DJANGO_ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS`, then run `docker compose -f docker-compose.linux.yml up -d` |
+| Login succeeds then immediately redirects back to `/login` | `SESSION_COOKIE_SECURE=True` while accessing over plain `http://`, or missing `X-Forwarded-Proto https` in Nginx | Set `SESSION_COOKIE_SECURE=False` & `CSRF_COOKIE_SECURE=False` for HTTP LAN, or verify `proxy_set_header X-Forwarded-Proto https;` in Nginx |
+| Large video upload fails with `413 Request Entity Too Large` | Default Nginx upload limit (`1 MB`) | Set `client_max_body_size 2150M;` and `proxy_request_buffering off;` in Nginx and reload |
 | `metro-lms-db` exits immediately on startup | `SA_PASSWORD` does not meet SQL Server complexity rules or host has <2 GB free RAM | Check `docker logs metro-lms-db`; set an 8+ char password with upper/lower/digit/symbol in both `DB_PASSWORD` and `SA_PASSWORD` |
-| `network lms_network ... already exists` | A manually created `lms_network` exists outside Compose | Run `docker network rm lms_network` once (after stopping old containers) and re-run `docker compose -f docker-compose.linux.yml up -d` |
-| View live logs for either service | Diagnostics | `docker logs -f metro-lms` or `docker logs -f metro-lms-db` |
+| `network lms_network ... already exists` | A manually created `lms_network` exists outside Compose | Run `docker network rm lms_network` once (after stopping old containers) or mark `external: true` in `docker-compose.linux.yml` |
+| View live logs for any service | Diagnostics | `docker logs -f metro-lms`, `docker logs -f metro-lms-db`, or `sudo tail -f /var/log/nginx/error.log` |
