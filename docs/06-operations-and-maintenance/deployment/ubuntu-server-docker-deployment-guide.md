@@ -335,7 +335,23 @@ METROLMS_DOCKER_BIND=127.0.0.1:8000 docker compose -f docker-compose.linux.yml u
 
 ---
 
-## 7. Database Connectivity & Relocation Scenarios
+## 7. Database Licensing, Connectivity & Relocation
+
+### SQL Server 2019 Edition & Licensing (`MSSQL_PID`)
+The `metro-lms-db` container does not prompt for an activation key because `backend/.env.linux` explicitly selects **Microsoft SQL Server Express Edition** (`MSSQL_PID=Express`), which is free, never expires, and is legally permitted for production workloads.
+
+| `MSSQL_PID` Value | Product Key Required? | Production Licensed? | Expiration | Key Limits & Notes |
+| --- | --- | --- | --- | --- |
+| **`Express`** *(Default)* | No | **Yes (Free)** | Never | Up to **10 GB** per database, **~1.4 GB** buffer pool RAM, up to **4 CPU cores**. Ideal for MetroLMS because all videos and media files live on disk in `/srv/metrolms/media`, leaving only compact relational data in SQL Server. |
+| **`Standard`** / **`Enterprise`** / `XXXXX-XXXXX-XXXXX-XXXXX-XXXXX` | Paid license (Volume Licensing or 25-char Product Key) | **Yes (Paid)** | Never | Unlocks higher RAM, CPU, and database size limits under an active Microsoft commercial license. |
+| **`Developer`** *(Docker image default if `MSSQL_PID` is omitted)* | No | **No** (Dev/Test only) | Never | Full Enterprise features, but **prohibited in production** by Microsoft license terms. |
+| **`Evaluation`** | No | **No** (Trial only) | **180 days** | **Do not use in production** — the database engine shuts down after 180 days. |
+
+To upgrade to a paid corporate SQL Server license later with zero data loss, update `MSSQL_PID` in `backend/.env.linux` (either to `Standard`, `Enterprise`, or your 25-character Product Key) and recreate the container:
+```bash
+cd /srv/MetroLMS
+docker compose -f docker-compose.linux.yml up -d
+```
 
 ### Scenario A — Default Local SQL Server 2019 Container (Automatic)
 No manual database wiring is required. Both containers share `lms_network` (`172.20.0.0/16`), and `metro-lms` (`172.20.0.10`) connects automatically to `metro-lms-db` (`172.20.0.20:1433`) using `ODBC Driver 18 for SQL Server` with `DB_TRUST_SERVER_CERTIFICATE=True` from `backend/.env.linux`.
