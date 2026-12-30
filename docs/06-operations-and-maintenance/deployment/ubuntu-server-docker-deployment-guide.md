@@ -166,20 +166,12 @@ docker compose -f docker-compose.linux.yml up -d --no-build
 
 ---
 
-### Step 6: Verify First-Boot Initialization
+### Step 6: Verify First-Boot Initialization & What Gets Populated in SQL Server
 
 Follow the startup logs:
 ```bash
 docker logs -f metro-lms
 ```
-
-On a brand-new database, `linux-entrypoint.sh` automatically performs all initialization steps in order:
-1. Waits for `metro-lms-db` (`172.20.0.20:1433`) to pass its healthcheck and accept ODBC connections.
-2. Creates the `MetroLMS` database if it does not yet exist.
-3. Runs `python manage.py check --settings=config.settings.production`.
-4. Applies all Django migrations (including the 6 canonical `RolePolicy` rows, official sectors and general departments, and the 7 hierarchical leadership titles).
-5. Runs `import_workforce_sync` to import employees, department/job links, and historical training records from the bundled `/app/data/MetroLMS_Platform_Import_Ready.xlsx` (idempotent by `national_id` — subsequent restarts take only a few seconds and never duplicate records).
-6. Starts Waitress on `http://0.0.0.0:8000`.
 
 Press `Ctrl + C` once you see:
 ```text
@@ -200,7 +192,42 @@ Expected output:
 
 ---
 
-## 4. Initial Administrator Promotion & First Login
+## 4. What Happens on First Boot (SQL Server Data Initialization)
+
+On a brand-new empty SQL Server 2019 instance, `docker/linux-entrypoint.sh` executes a deterministic, idempotent 5-stage pipeline before serving HTTP traffic:
+
+| Stage | Command / Action | What Is Written to SQL Server (`dbo` schema) | Behavior on Subsequent Restarts |
+| --- | --- | --- | --- |
+| **1. DB Wait & Provision** | Python `pyodbc` loop against `master` (`172.20.0.20:1433`, up to 120s) | Runs `CREATE DATABASE [MetroLMS]` if `DB_ID('MetroLMS')` is `NULL` (`METROLMS_AUTO_CREATE_DB=True`). | Verifies `MetroLMS` exists and continues immediately (~0.2s). |
+| **2. System Check** | `manage.py check --settings=config.settings.production` | Read-only validation of Django settings, security flags, and model integrity. | Always runs (~0.5s). |
+| **3. Schema & Reference Seed** | `manage.py migrate --noinput` | Creates all tables across 11 apps and seeds **clean production reference catalogs** (detailed below). | Prints `No migrations to apply.` unless a new release adds migrations. |
+| **4. Workforce Sync** | `manage.py import_workforce_sync` | Imports new employees, job titles, org links, and historical training from `/app/data/MetroLMS_Platform_Import_Ready.xlsx`. | Scans by `national_id` and skips existing rows (`0` duplicates). |
+| **5. WSGI Server** | `exec waitress-serve --port=8000 --threads=16` | Serves the React SPA + Django REST API on `http://0.0.0.0:8000`. | Starts cleanly with PID 1 signal handling (`SIGTERM`). |
+
+### Exact Reference & Seed Data Populated in SQL Server
+
+1. **Role Policies (`dbo.identity_rolepolicy`) — 6 rows:**
+   Seeds the 6 canonical roles (`developer`, `super_admin`, `admin`, `assistant_admin`, `lecturer`, `trainee`) with their default capability matrices (`identity.0015_seed_default_role_policies`).
+2. **Metro Lines (`dbo.organization_metroline`) — 3 rows:**
+   `الخط الأول` (Line 1), `الخط الثاني` (Line 2), and `الخط الثالث` (Line 3).
+3. **Egyptian HR Lookups (`dbo.organization_maritalstatuscatalog`, `dbo.organization_militaryservicestatuscatalog`) — 10 rows:**
+   4 marital statuses (`single`, `married`, `divorced`, `widowed`) and 6 military service statuses (`completed`, `final_exemption`, `temporary_exemption`, `postponed`, `not_called`, `not_applicable`).
+4. **Official Sectors & General Departments (`dbo.organization_sector`, `dbo.organization_organizationaldepartment`):**
+   9 official Cairo Metro sectors + the `يتبع العضو المنتدب` grouping + 38 official General Departments (`الإدارة العامة ...`), with all legacy demo seed rows removed (`organization.0017` and `0018`).
+5. **Leadership Ranks (`dbo.organization_leadershiptitlecatalog`) — 7 rows:**
+   Only the 7 real Cairo Metro leadership titles ordered hierarchically from highest to lowest (`العضو المنتدب / رئيس مجلس الادارة` → `رئيس قطاع / مساعد رئيس الشركة` → `مدير عام تنفيذي` → `مدير عام` → `مدير إدارة / منسق ممتاز` → `رئيس قسم / منسق` → `مشرف / رئيس وردية`).
+6. **Retirement Policy (`dbo.organization_organizationpolicysettings`) — 1 row:**
+   Official retirement age initialized to `60` years (configurable from the UI).
+7. **Workforce Import (`import_workforce_sync`) — Bundled Excel Dataset:**
+   - **Employees (`dbo.identity_user`):** 5,493 employee records created with `role='trainee'`, `status='Active'` (or `'Suspended'` per sheet), computed `age`, `expected_retirement_date`, and default password `Metro@2027`.
+   - **Job Titles & Org Assignments (`dbo.organization_jobtitle`, `dbo.organization_userorganizationaldepartment`, `dbo.organization_userjobtitle`, `dbo.organization_departmentjobtitle`):** 45 real job titles, 5,489 department links, and 5,489 job-title links (employees with a Sector but no specific General Department are linked to that Sector's `غير محدد` department so Sector membership is preserved).
+   - **Historical Training Records (`dbo.organization_historicalservicetrainingrecord`):** 491 historical training records linked to their respective employees.
+
+> **Security Note:** Zero demo/test accounts (`01000000001`–`01000000006`) are ever seeded in production mode. Every restart after the initial boot completes in **under 5 seconds** without duplicating any rows.
+
+---
+
+## 5. Initial Administrator Promotion & First Login
 
 All employees imported from the workforce spreadsheet start with the `trainee` role and the default initial password `Metro@2027`.
 
@@ -228,7 +255,87 @@ docker exec metro-lms python manage.py seed_demo_roles --delete --settings=confi
 
 ---
 
-## 5. Persistent Configuration, Reboots & Upgrades
+## 6. Database Connectivity & Relocation Scenarios
+
+### Scenario A — Default Local SQL Server 2019 Container (Automatic)
+No manual database wiring is required. Both containers share `lms_network` (`172.20.0.0/16`), and `metro-lms` (`172.20.0.10`) connects automatically to `metro-lms-db` (`172.20.0.20:1433`) using `ODBC Driver 18 for SQL Server` with `DB_TRUST_SERVER_CERTIFICATE=True` from `backend/.env.linux`.
+
+### Scenario B — Connecting with SSMS or Azure Data Studio
+By default, SQL Server port `1433` is bound only to `127.0.0.1:1433` on the Ubuntu host for security.
+- **Recommended (SSH Tunnel from your workstation):**
+  ```bash
+  ssh -L 1433:127.0.0.1:1433 <ubuntu_user>@<UBUNTU_SERVER_IP>
+  ```
+  Then connect in SSMS to `127.0.0.1,1433` using **SQL Server Authentication** (`sa` + `SA_PASSWORD`) and enable **Trust server certificate**.
+- **LAN Direct Access (isolated internal networks only):** Start Compose with `MSSQL_HOST_BIND=1433` and allow `sudo ufw allow 1433/tcp`.
+
+### Scenario C — Relocating the Database to an External SQL Server (Different IP / Host)
+If SQL Server is moved to a separate server on the network:
+
+1. Edit `backend/.env.linux` with the new SQL Server host and credentials:
+   ```dotenv
+   DB_HOST=<NEW_SQL_SERVER_IP>
+   DB_PORT=1433
+   DB_NAME=MetroLMS
+   DB_USER=<SQL_LOGIN_USER>
+   DB_PASSWORD=<SQL_LOGIN_PASSWORD>
+   DB_TRUST_SERVER_CERTIFICATE=True
+   ```
+2. On the external SQL Server, verify:
+   - **TCP/IP** is enabled on port `1433`.
+   - Firewall allows inbound TCP `1433` from the Ubuntu server's IP.
+   - The SQL Login (`DB_USER`) has `db_owner` permissions on `MetroLMS` (and `dbcreator` only if `METROLMS_AUTO_CREATE_DB=True` on a brand-new DB).
+3. Stop the local SQL container and recreate only `metro-lms`:
+   ```bash
+   cd /srv/MetroLMS
+   docker compose -f docker-compose.linux.yml stop mssql
+   docker compose -f docker-compose.linux.yml up -d --no-deps --force-recreate metrolms
+   ```
+   > **Permanent External DB Note:** If you will no longer use the local `mssql` container, remove or comment out the `mssql:` service and `depends_on:` block in `docker-compose.linux.yml` so future `docker compose up -d` calls only manage `metro-lms`.
+
+### Scenario D — Moving SQL Server Data Files to a Larger Disk on the Same Ubuntu Server
+By default, `metro-lms-db` stores its `.mdf`/`.ldf` files in the Docker named volume `metrolms_mssql_data` (`/var/lib/docker/volumes/metrolms_mssql_data/_data`). To move them to a larger partition (e.g., `/mnt/data/mssql`):
+
+1. Stop both containers cleanly so SQL Server flushes and closes all database files:
+   ```bash
+   cd /srv/MetroLMS
+   docker compose -f docker-compose.linux.yml down
+   ```
+2. Copy the files and assign ownership to the SQL Server Linux container UID (`10001`):
+   ```bash
+   sudo mkdir -p /mnt/data/mssql
+   sudo cp -a /var/lib/docker/volumes/metrolms_mssql_data/_data/. /mnt/data/mssql/
+   sudo chown -R 10001:0 /mnt/data/mssql
+   ```
+3. In `docker-compose.linux.yml`, replace `- metrolms_mssql_data:/var/opt/mssql` with:
+   ```yaml
+   - /mnt/data/mssql:/var/opt/mssql
+   ```
+4. Bring the stack back up:
+   ```bash
+   docker compose -f docker-compose.linux.yml up -d
+   ```
+
+### Scenario E — Restoring an Existing `.bak` Backup (e.g., Migrating from Windows Server)
+1. Copy your `MetroLMS.bak` file into `/srv/metrolms/backups/` on the Ubuntu host (mounted inside `metro-lms-db` at `/var/opt/mssql/backup/MetroLMS.bak`).
+2. Stop the app container while restoring so no open sessions block the restore:
+   ```bash
+   docker compose -f docker-compose.linux.yml stop metrolms
+   ```
+3. Restore the database using `WITH MOVE` into SQL Server Linux's `/var/opt/mssql/data/` directory (replace `MetroLMS` and `MetroLMS_log` with the logical names returned by `RESTORE FILELISTONLY` if different):
+   ```bash
+   docker exec metro-lms-db /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P "<SA_PASSWORD>" -Q \
+     "RESTORE DATABASE [MetroLMS] FROM DISK = N'/var/opt/mssql/backup/MetroLMS.bak' WITH MOVE N'MetroLMS' TO N'/var/opt/mssql/data/MetroLMS.mdf', MOVE N'MetroLMS_log' TO N'/var/opt/mssql/data/MetroLMS_log.ldf', REPLACE, STATS = 10;"
+   ```
+4. Start `metro-lms` again — any pending migrations will apply automatically:
+   ```bash
+   docker compose -f docker-compose.linux.yml start metrolms
+   docker logs -f metro-lms
+   ```
+
+---
+
+## 7. Persistent Configuration, Reboots & Upgrades
 
 Because all container parameters are declared in `docker-compose.linux.yml` and Docker is enabled via `systemd`:
 
@@ -253,7 +360,7 @@ Because all container parameters are declared in `docker-compose.linux.yml` and 
 
 ---
 
-## 6. Backup, Restore & Maintenance
+## 8. Backup, Restore & Maintenance
 
 ### Database Backup (`.bak`)
 Backups written to `/var/opt/mssql/backup` inside `metro-lms-db` appear immediately on the host under `/srv/metrolms/backups`:
@@ -293,7 +400,7 @@ docker image prune -f
 
 ---
 
-## 7. Troubleshooting
+## 9. Troubleshooting
 
 | Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
